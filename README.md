@@ -4,6 +4,15 @@
 
 SIEGE DAY is a sunlit low-poly 3D physics destruction game built natively for Reddit on **Devvit Web** (**Three.js + cannon-es** + React 19 + Hono + built-in Redis). Every day at `00:00 UTC`, a brand-new floating 3D fortress island rises above the ocean across 5 rotating archetypes and sky themes.
 
+## Live Demo & Links
+
+- **Play Live on Reddit:** https://www.reddit.com/r/siege_day_3d_dev
+- **Daily Demo Post:** https://www.reddit.com/r/siege_day_3d_dev/comments/1ybwjk2/siege_day_3_the_domino_colonnade_emerald_cove/
+- **Custom Architect UGC Post:** https://www.reddit.com/r/siege_day_3d_dev/comments/1ybx3so/siege_day_architect_skyline_bastion_by_usame_wave/
+- **Demo Video (<1 min):** https://youtu.be/MHnm15m5PPo
+- **Devvit App:** https://developers.reddit.com/apps/siege-day-3d
+- **Devpost Submission:** https://devpost.com/software/siege-day
+
 ---
 
 ## How to Play

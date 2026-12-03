@@ -25,7 +25,7 @@
     "@hono/node-server": "2.1.6",
     "cannon-es": "^0.20.0",
     "devvit": "0.15.4",
-    "hono": "4.13.17",
+    "hono": "4.13.23",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "three": "^0.187.0"

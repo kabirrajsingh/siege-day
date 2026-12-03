@@ -98,6 +98,7 @@ export const App = () => {
   const [muted, setMuted] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
+  const [reported, setReported] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
   const [subscribing, setSubscribing] = useState(false);
@@ -275,6 +276,9 @@ export const App = () => {
           showToast(`Verified in ${updatedShots.length} shot(s)! Ready to publish!`);
         } else if (updatedShots.length >= 3) {
           showToast('Out of shots — tap Reset Test or adjust your castle!');
+        } else {
+          const nextSlot = [0, 1, 2].find((i) => i !== selectedSlot && !usedSlots[i]);
+          if (nextSlot !== undefined) setSelectedSlot(nextSlot);
         }
         return;
       }
@@ -357,6 +361,7 @@ export const App = () => {
       setUsedSlots([false, false, false]);
       setSelectedSlot(0);
       setRoundScore(null);
+      setReported(false);
       setModal('none');
       setOrbitOn(false);
       engine.setOrbitMode(false);
@@ -590,8 +595,10 @@ export const App = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text }),
       });
-      if (res.ok) showToast('Siege Report posted to Reddit comments!');
-      else {
+      if (res.ok) {
+        setReported(true);
+        showToast('Siege Report posted to Reddit comments!');
+      } else {
         await navigator.clipboard?.writeText(text);
         showToast('Copied Siege Report to clipboard!');
       }
@@ -736,9 +743,9 @@ export const App = () => {
 
       {/* DIEGETIC TOP-LEFT CREST (Floating over 3D sky, zero heavy bar) */}
       {activeCastle && (
-        <div className="fixed top-3 left-3 z-20 flex flex-wrap items-center gap-1.5 pointer-events-none">
-          <div className="px-3 py-1.5 rounded-xl bg-[#2c1d12]/88 border border-[#d4a853]/70 text-[#fde68a] shadow-lg backdrop-blur-sm">
-            <div className="text-[10px] font-black tracking-widest uppercase opacity-80">
+        <div className="fixed top-3 left-3 z-20 flex flex-col items-start sm:flex-row sm:items-center gap-1.5 max-w-[calc(100%-8.25rem)] sm:max-w-[calc(100%-12rem)] pointer-events-none">
+          <div className="px-3 py-1.5 rounded-xl bg-[#2c1d12]/88 border border-[#d4a853]/70 text-[#fde68a] shadow-lg backdrop-blur-sm max-w-full">
+            <div className="text-[10px] font-black tracking-widest uppercase opacity-80 truncate">
               {modal === 'architect'
                 ? '🔨 Architect Studio'
                 : watchingReplay
@@ -749,7 +756,7 @@ export const App = () => {
                       ? `🏰 Day #${init.daily.dayNumber} • ${formatDisplayDate(init.daily.date)}`
                       : `🏰 ${SKY_THEMES[activeCastle.theme].name}`}
             </div>
-            <div className="text-xs sm:text-sm font-black text-[#fff8e7] leading-tight">
+            <div className="text-xs sm:text-sm font-black text-[#fff8e7] leading-tight truncate">
               {modal === 'architect' ? archName : activeCastle.name}
             </div>
           </div>
@@ -782,7 +789,7 @@ export const App = () => {
               }`}
               title="Toggle 360° Free Orbit Camera"
             >
-              🔄 Orbit
+              🔄<span className="hidden sm:inline"> Orbit</span>
             </button>
             <button
               onClick={() => {
@@ -1190,11 +1197,15 @@ export const App = () => {
               </button>
               <div className={`grid gap-2 ${topReplay ? 'grid-cols-3' : 'grid-cols-2'}`}>
                 <button
-                  disabled={sharing}
+                  disabled={sharing || reported}
                   onClick={handleShareComment}
-                  className="py-2 rounded-xl text-xs font-black bg-[#eadcbe] hover:bg-[#dfd0ae] border border-[#b48a46] cursor-pointer"
+                  className={`py-2 rounded-xl text-xs font-black border transition ${
+                    reported
+                      ? 'bg-emerald-100 border-emerald-500 text-emerald-800 cursor-default'
+                      : 'bg-[#eadcbe] hover:bg-[#dfd0ae] border-[#b48a46] cursor-pointer'
+                  }`}
                 >
-                  {sharing ? 'Posting...' : '💬 Report'}
+                  {reported ? '✅ Posted!' : sharing ? 'Posting...' : '💬 Report'}
                 </button>
                 {topReplay && (
                   <button

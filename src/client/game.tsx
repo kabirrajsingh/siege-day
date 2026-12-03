@@ -1,6 +1,7 @@
 import './index.css';
 
-import { navigateTo } from '@devvit/web/client';
+import { getShareData, navigateTo, showShareSheet } from '@devvit/web/client';
+import { telemetry } from '@devvit/analytics/client/reddit';
 import {
   type PointerEvent as ReactPointerEvent,
   StrictMode,
@@ -20,6 +21,7 @@ import {
   getTodayUTC,
   SKY_THEMES,
 } from '../shared/castles';
+import { encodeChallengeData, parseChallengeData } from '../shared/shareChallenge';
 import type {
   AmmoKind,
   BlockMaterial,
@@ -102,7 +104,16 @@ export const App = () => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
   const [subscribing, setSubscribing] = useState(false);
+  const [challengeDismissed, setChallengeDismissed] = useState(false);
   const [nextCountdown, setNextCountdown] = useState<string>(() => getTimeUntilNextUTC());
+
+  const friendChallenge = useMemo(() => {
+    try {
+      return parseChallengeData(getShareData());
+    } catch {
+      return null;
+    }
+  }, []);
 
   // Siege combat state
   const [usedSlots, setUsedSlots] = useState<boolean[]>([false, false, false]);
@@ -166,9 +177,11 @@ export const App = () => {
     return activeCastle?.ammoLoadout[selectedSlot] ?? 'boulder';
   }, [activeCastle, archTesting, selectedSlot]);
 
-  // Fetch initial data
+  // Fetch initial data & signal Devvit Journey start
   useEffect(() => {
     let active = true;
+    void telemetry.appReady().catch(() => {});
+    void telemetry.startJourney().catch(() => {});
     fetch('/api/init')
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('no api'))))
       .then((data: InitSiegePayload) => {
@@ -201,6 +214,7 @@ export const App = () => {
       setRoundScore(computed);
 
       try {
+        let finalScore = computed;
         const res = await fetch('/api/submit-siege', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -213,23 +227,40 @@ export const App = () => {
             attempts: nextAttempts,
           }),
         });
-        if (!res.ok) return;
-        const data = (await res.json()) as SubmitSiegeResponse;
-        setRoundScore(data.score);
-        setInit((prev) =>
-          prev
-            ? {
-                ...prev,
-                progress: data.progress,
-                streak: data.streak,
-                topReplays: data.topReplays,
-                leaderboard: data.leaderboard,
-              }
-            : prev
-        );
+        if (res.ok) {
+          const data = (await res.json()) as SubmitSiegeResponse;
+          finalScore = data.score;
+          setRoundScore(data.score);
+          setInit((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  progress: data.progress,
+                  streak: data.streak,
+                  topReplays: data.topReplays,
+                  leaderboard: data.leaderboard,
+                }
+              : prev
+          );
+        }
+        void telemetry
+          .endJourney({
+            complete: crownsClaimed >= crownsTotal,
+            game: {
+              win: crownsClaimed >= crownsTotal,
+              score: finalScore,
+            },
+          })
+          .catch(() => {});
       } catch {
         // Standalone fallback local progress update
         const cleared = crownsClaimed >= crownsTotal;
+        void telemetry
+          .endJourney({
+            complete: cleared,
+            game: { win: cleared, score: computed },
+          })
+          .catch(() => {});
         setInit((prev) => {
           if (!prev) return prev;
           const p = prev.progress;
@@ -302,7 +333,18 @@ export const App = () => {
         void submitSiegeResult(updatedShots, crownsClaimed, crownsTotal, destructionPct, nextAtt);
         setModal('victory');
       } else {
-        // Select next unused ammo slot automatically
+        // Record progress milestone & select next unused ammo slot automatically
+        const pctProgress = Math.min(
+          0.95,
+          Math.max(0.25, crownsClaimed / Math.max(1, crownsTotal), updatedShots.length / 3)
+        );
+        void telemetry
+          .progress({
+            progress: Number(pctProgress.toFixed(2)),
+            action: 'shot_settled',
+            actionDetails: `shot_${updatedShots.length}`,
+          })
+          .catch(() => {});
         const nextSlot = [0, 1, 2].find(
           (i) => i !== selectedSlot && !usedSlots[i]
         );
@@ -372,6 +414,7 @@ export const App = () => {
         pitch: aim.pitch,
         power: aim.power,
       });
+      void telemetry.startJourney().catch(() => {});
     },
     [activeCastle, aim.pitch, aim.power, aim.yaw]
   );
@@ -407,6 +450,7 @@ export const App = () => {
       const splitSec = engine.triggerMidAirSplit();
       if (splitSec !== null && activeShotRef.current) {
         activeShotRef.current.splitAtSec = splitSec;
+        void telemetry.interaction({ action: 'cluster_split', actionDetails: 'button' }).catch(() => {});
       }
       return;
     }
@@ -424,6 +468,7 @@ export const App = () => {
     setMenuOpen(false);
     setOrbitOn(false);
     setUsedSlots((prev) => prev.map((u, idx) => (idx === selectedSlot ? true : u)));
+    void telemetry.interaction({ action: 'shot_fired', actionDetails: currentAmmo }).catch(() => {});
     engine.fire(shot);
   }, [activeCastle, aim, currentAmmo, hudStats.canSplit, hudStats.projectileFlying, selectedSlot, usedSlots]);
 
@@ -462,6 +507,7 @@ export const App = () => {
       setWatchingReplay(replay.username);
       engine.setOrbitMode(false);
       engine.loadCastle(activeCastle);
+      void telemetry.interaction({ action: 'replay_watch', actionDetails: `shots_${replay.shotsUsed}` }).catch(() => {});
       showToast(`Watching ${replay.username}'s ${replay.shotsUsed}-shot siege!`);
 
       for (let i = 0; i < replay.shots.length; i++) {
@@ -513,6 +559,7 @@ export const App = () => {
       const splitSec = engine.triggerMidAirSplit();
       if (splitSec !== null && activeShotRef.current) {
         activeShotRef.current.splitAtSec = splitSec;
+        void telemetry.interaction({ action: 'cluster_split', actionDetails: 'mid_air' }).catch(() => {});
       }
       return;
     }
@@ -597,6 +644,7 @@ export const App = () => {
       });
       if (res.ok) {
         setReported(true);
+        void telemetry.interaction({ action: 'share_comment', actionDetails: init?.mode ?? 'daily' }).catch(() => {});
         showToast('Siege Report posted to Reddit comments!');
       } else {
         await navigator.clipboard?.writeText(text);
@@ -610,6 +658,42 @@ export const App = () => {
     }
   };
 
+  const handleChallengeFriend = async () => {
+    if (!init || !activeCastle) return;
+    const crowns = hudStats.crownsClaimed || init.progress.bestCrowns;
+    const total = activeCastle.crownCount;
+    const used = shotsFired.length || Math.min(3, init.progress.fewestShots);
+    const sc = roundScore ?? init.progress.bestScore;
+    const data = encodeChallengeData({
+      username: init.username,
+      score: sc,
+      crowns,
+      totalCrowns: total,
+      shotsUsed: used,
+      dayNumber: init.daily?.dayNumber,
+      castleName: activeCastle.name,
+    });
+    const label =
+      init.mode === 'custom'
+        ? `SIEGE DAY "${activeCastle.name}"`
+        : `SIEGE DAY #${init.daily?.dayNumber ?? ''}`;
+    const text = `⚔️ I scored ${sc.toLocaleString()} pts (${crowns}/${total} 👑 in ${used} shot${used === 1 ? '' : 's'}) on ${label}! Think you can beat my siege?`;
+
+    void telemetry
+      .interaction({ action: 'share_sheet', actionDetails: crowns >= total ? 'win' : 'attempt' })
+      .catch(() => {});
+    try {
+      await showShareSheet({
+        title: `Challenge on ${label}`,
+        text,
+        data,
+      });
+    } catch {
+      await navigator.clipboard?.writeText(text);
+      showToast('Copied friend challenge to clipboard!');
+    }
+  };
+
   const handleSubscribe = async () => {
     if (subscribed || subscribing) return;
     setSubscribing(true);
@@ -617,6 +701,7 @@ export const App = () => {
       const res = await fetch('/api/subscribe', { method: 'POST' });
       if (res.ok) {
         setSubscribed(true);
+        void telemetry.interaction({ action: 'subscribe', actionDetails: 'victory_footer' }).catch(() => {});
         showToast(`Joined r/${init?.subredditName ?? 'this subreddit'} for daily castles!`);
       } else {
         showToast('Join from the subreddit header when playing on Reddit!');
@@ -639,6 +724,7 @@ export const App = () => {
     setModal('architect');
     engine.setArchitectMode(true, archBlocks, archTheme);
     engine.setArchitectTool(archTool);
+    void telemetry.interaction({ action: 'architect_open', actionDetails: 'builder' }).catch(() => {});
   };
 
   const exitArchitect = () => {
@@ -713,6 +799,12 @@ export const App = () => {
         return;
       }
       const data = (await res.json()) as CreateCustomCastleResponse;
+      void telemetry
+        .interaction({
+          action: 'architect_publish',
+          actionDetails: `shots_${archProofShots.length}`,
+        })
+        .catch(() => {});
       showToast('Castle published to subreddit! Opening post...');
       exitArchitect();
       try {
@@ -837,6 +929,23 @@ export const App = () => {
           </>
         )}
       </div>
+
+      {/* INCOMING FRIEND CHALLENGE BANNER */}
+      {friendChallenge && !challengeDismissed && modal === 'none' && !archTesting && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-1 rounded-full bg-[#2c1d12]/92 border border-[#fde68a]/80 text-[#fde68a] text-[11px] font-black shadow-lg">
+          <span>
+            ⚔️ Challenge: Beat u/{friendChallenge.username}&apos;s {friendChallenge.score.toLocaleString()} pts (
+            {friendChallenge.shotsUsed}-shot)
+          </span>
+          <button
+            onClick={() => setChallengeDismissed(true)}
+            className="text-white/70 hover:text-white cursor-pointer"
+            aria-label="Dismiss challenge banner"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* COMPACT DROPDOWN MENU FOR SECONDARY ACTIONS */}
       {menuOpen && modal !== 'architect' && (
@@ -1143,6 +1252,23 @@ export const App = () => {
                   {activeCastle.difficulty ?? 'Medium'}
                 </div>
               )}
+              {friendChallenge && (() => {
+                const myScore = roundScore ?? init.progress.bestScore;
+                const delta = myScore - friendChallenge.score;
+                return (
+                  <div
+                    className={`mt-2 px-2.5 py-1 rounded-lg text-[11px] font-black border ${
+                      delta > 0
+                        ? 'bg-emerald-100 border-emerald-500 text-emerald-900'
+                        : 'bg-amber-100 border-amber-500 text-[#2c1d12]'
+                    }`}
+                  >
+                    {delta > 0
+                      ? `🏆 CHALLENGE BEATEN! (+${delta.toLocaleString()} pts over u/${friendChallenge.username})`
+                      : `⚔️ Target: Beat u/${friendChallenge.username}'s ${friendChallenge.score.toLocaleString()} pts`}
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Leaderboard */}
@@ -1195,7 +1321,7 @@ export const App = () => {
                     : 'Smash Again!'
                   : 'Retry Fortress!'}
               </button>
-              <div className={`grid gap-2 ${topReplay ? 'grid-cols-3' : 'grid-cols-2'}`}>
+              <div className={`grid gap-2 ${topReplay ? 'grid-cols-2' : 'grid-cols-3'}`}>
                 <button
                   disabled={sharing || reported}
                   onClick={handleShareComment}
@@ -1206,6 +1332,13 @@ export const App = () => {
                   }`}
                 >
                   {reported ? '✅ Posted!' : sharing ? 'Posting...' : '💬 Report'}
+                </button>
+                <button
+                  onClick={() => void handleChallengeFriend()}
+                  className="py-2 rounded-xl text-xs font-black bg-[#eadcbe] hover:bg-[#dfd0ae] border border-[#b48a46] cursor-pointer"
+                  title="Send challenge link with your score via Reddit Share Sheet"
+                >
+                  📲 Challenge
                 </button>
                 {topReplay && (
                   <button

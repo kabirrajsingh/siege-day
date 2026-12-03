@@ -1,16 +1,27 @@
 import './index.css';
 
-import { requestExpandedMode } from '@devvit/web/client';
-import { StrictMode, useEffect, useRef, useState } from 'react';
+import { getShareData, requestExpandedMode } from '@devvit/web/client';
+import { telemetry } from '@devvit/analytics/client/reddit';
+import { StrictMode, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { formatDisplayDate, getDailySiege, getTodayUTC, SKY_THEMES } from '../shared/castles';
+import { parseChallengeData } from '../shared/shareChallenge';
 import type { InitSiegePayload } from '../shared/types';
 import { SiegeEngine } from './siegeEngine';
 
 export const Splash = () => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<SiegeEngine | null>(null);
+  const readySentRef = useRef(false);
   const [init, setInit] = useState<InitSiegePayload | null>(null);
+
+  const challenge = useMemo(() => {
+    try {
+      return parseChallengeData(getShareData());
+    } catch {
+      return null;
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -74,6 +85,10 @@ export const Splash = () => {
         : (init.daily ?? getDailySiege(getTodayUTC())).castle;
     engine.loadCastle(castle);
     engine.setAutoTurntable(true);
+    if (!readySentRef.current) {
+      readySentRef.current = true;
+      void telemetry.appReady().catch(() => {});
+    }
   }, [init]);
 
   const isCustom = init?.mode === 'custom' && Boolean(init.customCastle);
@@ -124,6 +139,11 @@ export const Splash = () => {
 
       {/* Bottom Title + Play CTA */}
       <div className="absolute inset-x-0 bottom-4 z-10 px-5 flex flex-col items-center text-center gap-1.5">
+        {challenge && (
+          <div className="px-3 py-1 rounded-full bg-[#2c1d12]/90 border border-[#fde68a]/80 text-[#fde68a] text-[11px] font-black shadow-lg">
+            ⚔️ CHALLENGE: Beat u/{challenge.username}&apos;s {challenge.score.toLocaleString()} pts ({challenge.shotsUsed}-shot)
+          </div>
+        )}
         <div>
           <h1 className="text-3xl sm:text-4xl font-black tracking-[0.16em] text-[#fde68a] drop-shadow-[0_3px_12px_rgba(0,0,0,0.85)]">
             SIEGE DAY
@@ -140,6 +160,12 @@ export const Splash = () => {
 
         <button
           onClick={(e) => {
+            void telemetry
+              .interaction({
+                action: 'cta_click',
+                actionDetails: isCustom ? 'custom_siege' : 'daily_siege',
+              })
+              .catch(() => {});
             try {
               void requestExpandedMode(e.nativeEvent, 'game');
             } catch {

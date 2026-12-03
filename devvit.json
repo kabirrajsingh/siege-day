@@ -26,7 +26,8 @@
         "SUBSCRIBE_TO_SUBREDDIT"
       ]
     },
-    "redis": true
+    "redis": true,
+    "journeys": true
   },
   "menu": {
     "items": [

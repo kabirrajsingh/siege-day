@@ -90,6 +90,20 @@ function starterArchitectBlocks(): CastleBlockDef[] {
   ];
 }
 
+function tntSpireArchitectBlocks(): CastleBlockDef[] {
+  return [
+    { id: 's0', material: 'wood', x: -2.0, y: 1.0, z: -1.5, sx: 0.75, sy: 2.0, sz: 0.85 },
+    { id: 's1', material: 'wood', x: 2.0, y: 1.0, z: -1.5, sx: 0.75, sy: 2.0, sz: 0.85 },
+    { id: 's2', material: 'tnt', x: 0, y: 0.53, z: -1.5, sx: 0.95, sy: 1.05, sz: 0.95 },
+    { id: 's3', material: 'stone', x: 0, y: 2.45, z: -1.5, sx: 4.8, sy: 0.55, sz: 0.95 },
+    { id: 's4', material: 'tnt', x: -1.2, y: 3.25, z: -1.5, sx: 0.95, sy: 1.05, sz: 0.95 },
+    { id: 's5', material: 'tnt', x: 1.2, y: 3.25, z: -1.5, sx: 0.95, sy: 1.05, sz: 0.95 },
+    { id: 's6', material: 'crown', x: -2.0, y: 3.15, z: -1.5, sx: 0.85, sy: 0.85, sz: 0.85 },
+    { id: 's7', material: 'crown', x: 0, y: 3.15, z: -1.5, sx: 0.85, sy: 0.85, sz: 0.85 },
+    { id: 's8', material: 'crown', x: 2.0, y: 3.15, z: -1.5, sx: 0.85, sy: 0.85, sz: 0.85 },
+  ];
+}
+
 export const App = () => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<SiegeEngine | null>(null);
@@ -124,6 +138,8 @@ export const App = () => {
     power: 0.72,
   });
   const [shotsFired, setShotsFired] = useState<ShotRecord[]>([]);
+  const [hasEverFired, setHasEverFired] = useState(false);
+  const [clearedDates, setClearedDates] = useState<string[]>([]);
   const [attempts, setAttempts] = useState(0);
   const [hudStats, setHudStats] = useState({
     crownsClaimed: 0,
@@ -185,7 +201,14 @@ export const App = () => {
     fetch('/api/init')
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('no api'))))
       .then((data: InitSiegePayload) => {
-        if (active) setInit(data);
+        if (active) {
+          setInit(data);
+          if (data.progress.completed && data.daily?.date) {
+            setClearedDates((prev) =>
+              prev.includes(data.daily!.date) ? prev : [...prev, data.daily!.date]
+            );
+          }
+        }
       })
       .catch(() => {
         if (active) setInit(makeLocalFallback(getTodayUTC()));
@@ -323,6 +346,10 @@ export const App = () => {
           victoryAudioPlayedRef.current = true;
           siegeAudio.playVictory();
         }
+        const curDate = init?.daily?.date;
+        if (curDate) {
+          setClearedDates((prev) => (prev.includes(curDate) ? prev : [...prev, curDate]));
+        }
         const nextAtt = attempts + 1;
         setAttempts(nextAtt);
         void submitSiegeResult(updatedShots, crownsClaimed, crownsTotal, destructionPct, nextAtt);
@@ -354,6 +381,7 @@ export const App = () => {
   }, [
     activeCastle?.ammoLoadout.length,
     attempts,
+    init?.daily?.date,
     selectedSlot,
     showToast,
     submitSiegeResult,
@@ -432,14 +460,14 @@ export const App = () => {
     });
   }, [activeCastle]);
 
-  // Sync aim with Three.js catapult + arc dots
+  // Sync aim with Three.js catapult + arc dots (including Architect Test mode!)
   useEffect(() => {
     const engine = engineRef.current;
-    if (!engine || modal === 'architect') return;
+    if (!engine || (modal === 'architect' && !archTesting)) return;
     if (!hudStats.projectileFlying) {
       engine.setAim({ ammo: currentAmmo, ...aim }, true);
     }
-  }, [aim, currentAmmo, hudStats.projectileFlying, modal]);
+  }, [aim, archTesting, currentAmmo, hudStats.projectileFlying, modal]);
 
   const handleFire = useCallback(() => {
     const engine = engineRef.current;
@@ -465,6 +493,7 @@ export const App = () => {
       power: aim.power,
     };
     activeShotRef.current = shot;
+    setHasEverFired(true);
     setMenuOpen(false);
     setOrbitOn(false);
     setUsedSlots((prev) => prev.map((u, idx) => (idx === selectedSlot ? true : u)));
@@ -544,16 +573,11 @@ export const App = () => {
     [activeCastle, showToast]
   );
 
-  // Canvas pointer gestures (Aim drag / Orbit drag / Architect tap & hover)
+  // Canvas pointer gestures (Aim drag / Orbit drag / Architect drag-to-orbit + tap-to-place)
   const onCanvasPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     setMenuOpen(false);
     const engine = engineRef.current;
     if (!engine) return;
-
-    if (modal === 'architect' && !archTesting && !orbitOn) {
-      engine.tapArchitect(e.clientX, e.clientY);
-      return;
-    }
 
     if (hudStats.projectileFlying && hudStats.canSplit) {
       const splitSec = engine.triggerMidAirSplit();
@@ -572,7 +596,8 @@ export const App = () => {
     const engine = engineRef.current;
     if (!engine) return;
 
-    if (modal === 'architect' && !archTesting && !orbitOn) {
+    const isArchitectEdit = modal === 'architect' && !archTesting;
+    if (isArchitectEdit && !dragRef.current) {
       engine.hoverArchitect(e.clientX, e.clientY);
       return;
     }
@@ -582,10 +607,12 @@ export const App = () => {
     const dy = e.clientY - dragRef.current.y;
     dragRef.current.x = e.clientX;
     dragRef.current.y = e.clientY;
-    if (Math.abs(dx) + Math.abs(dy) > 2) dragRef.current.moved = true;
+    if (Math.abs(dx) + Math.abs(dy) > 3) dragRef.current.moved = true;
 
-    if (orbitOn) {
-      engine.orbitBy(dx, dy);
+    if (isArchitectEdit || orbitOn) {
+      if (dragRef.current.moved) {
+        engine.orbitBy(dx, dy);
+      }
     } else if (!hudStats.projectileFlying) {
       setAim((prev) => ({
         yaw: Math.max(-0.56, Math.min(0.56, prev.yaw + dx * 0.0026)),
@@ -595,8 +622,12 @@ export const App = () => {
     }
   };
 
-  const onCanvasPointerUp = () => {
+  const onCanvasPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const wasDrag = dragRef.current;
     dragRef.current = null;
+    if (modal === 'architect' && !archTesting && wasDrag && !wasDrag.moved) {
+      engineRef.current?.tapArchitect(e.clientX, e.clientY);
+    }
   };
 
   const loadArchiveDate = async (date: string) => {
@@ -606,11 +637,34 @@ export const App = () => {
       if (!res.ok) throw new Error('no api');
       const data = (await res.json()) as InitSiegePayload;
       setInit(data);
-      if (data.daily) resetFortress(data.daily.castle);
+      if (data.daily) {
+        resetFortress(data.daily.castle);
+        showToast(`🏰 ${data.daily.castle.name} (${data.daily.castle.difficulty ?? 'Medium'})`);
+      }
     } catch {
       const fallback = makeLocalFallback(date);
       setInit(fallback);
-      if (fallback.daily) resetFortress(fallback.daily.castle);
+      if (fallback.daily) {
+        resetFortress(fallback.daily.castle);
+        showToast(`🏰 ${fallback.daily.castle.name} (${fallback.daily.castle.difficulty ?? 'Medium'})`);
+      }
+    }
+  };
+
+  const castleTotal = Math.max(1, Math.min(5, init?.recentDates?.length ?? 5));
+  const castlesCleared = Math.min(clearedDates.length, castleTotal);
+
+  const playNextFortress = () => {
+    const recent = init?.recentDates?.length ? init.recentDates : getRecentDates(5);
+    const dates = recent.slice(0, 5);
+    const curDate = init?.daily?.date;
+    // Prefer next uncleared fortress; otherwise cycle cleanly through all 5 archetypes
+    const curIdx = curDate ? dates.indexOf(curDate) : -1;
+    const ordered =
+      curIdx >= 0 ? [...dates.slice(curIdx + 1), ...dates.slice(0, curIdx)] : dates;
+    const nextDate = ordered.find((d) => !clearedDates.includes(d)) ?? ordered[0] ?? dates[0];
+    if (nextDate) {
+      void loadArchiveDate(nextDate);
     }
   };
 
@@ -701,12 +755,26 @@ export const App = () => {
       const res = await fetch('/api/subscribe', { method: 'POST' });
       if (res.ok) {
         setSubscribed(true);
-        void telemetry.interaction({ action: 'subscribe', actionDetails: 'victory_footer' }).catch(() => {});
+        void telemetry.interaction({ action: 'subscribe', actionDetails: 'victory_cta' }).catch(() => {});
         showToast(`Joined r/${init?.subredditName ?? 'this subreddit'} for daily castles!`);
       } else {
+        if (init?.subredditName) {
+          try {
+            navigateTo(`https://www.reddit.com/r/${init.subredditName}`);
+          } catch {
+            // ignore outside Reddit
+          }
+        }
         showToast('Join from the subreddit header when playing on Reddit!');
       }
     } catch {
+      if (init?.subredditName) {
+        try {
+          navigateTo(`https://www.reddit.com/r/${init.subredditName}`);
+        } catch {
+          // ignore outside Reddit
+        }
+      }
       showToast('Join from the subreddit header when playing on Reddit!');
     } finally {
       setSubscribing(false);
@@ -737,23 +805,22 @@ export const App = () => {
     if (activeCastle) resetFortress(activeCastle);
   };
 
-  const toggleArchitectTest = () => {
-    const engine = engineRef.current;
-    if (!engine) return;
-    const crownCount = archBlocks.filter((b) => b.material === 'crown').length;
-    if (archBlocks.length < 3 || crownCount < 1) {
-      showToast('Place at least 3 blocks and 1 Golden Crown before testing!');
-      return;
-    }
-
-    if (!archTesting) {
+  const startArchitectTest = useCallback(
+    (blocksToTest: CastleBlockDef[]) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const crownCount = blocksToTest.filter((b) => b.material === 'crown').length;
+      if (blocksToTest.length < 3 || crownCount < 1) {
+        showToast('Place at least 3 blocks and 1 Golden Crown before testing!');
+        return;
+      }
       const draftCastle: CastleDef = {
         id: 'architect-test',
         name: archName,
         subtitle: 'Proof Test',
         theme: archTheme,
         ammoLoadout: ['boulder', 'cluster', 'bomb'],
-        blocks: archBlocks,
+        blocks: blocksToTest,
         crownCount,
       };
       archTestingRef.current = true;
@@ -761,6 +828,7 @@ export const App = () => {
       setArchProofShots(null);
       setUsedSlots([false, false, false]);
       setSelectedSlot(0);
+      activeShotRef.current = null;
       shotsFiredRef.current = [];
       setShotsFired([]);
       setOrbitOn(false);
@@ -768,12 +836,34 @@ export const App = () => {
       engine.setOrbitMode(false);
       engine.loadCastle(draftCastle);
       engine.setAim({ ammo: 'boulder', ...aim }, true);
+    },
+    [aim, archName, archTheme, showToast]
+  );
+
+  const toggleArchitectTest = () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (!archTesting) {
+      startArchitectTest(archBlocks);
     } else {
       archTestingRef.current = false;
       setArchTesting(false);
       engine.setArchitectMode(true, archBlocks, archTheme);
       engine.setArchitectTool(archTool);
     }
+  };
+
+  const loadArchitectPreset = (preset: 'starter' | 'spire' | 'clear') => {
+    const next =
+      preset === 'starter'
+        ? starterArchitectBlocks()
+        : preset === 'spire'
+          ? tntSpireArchitectBlocks()
+          : [];
+    setArchBlocks(next);
+    setArchProofShots(null);
+    engineRef.current?.setArchitectMode(true, next, archTheme);
+    engineRef.current?.setArchitectTool(archTool);
   };
 
   const handlePublishCastle = async () => {
@@ -829,7 +919,9 @@ export const App = () => {
         onPointerDown={onCanvasPointerDown}
         onPointerMove={onCanvasPointerMove}
         onPointerUp={onCanvasPointerUp}
-        onPointerCancel={onCanvasPointerUp}
+        onPointerCancel={() => {
+          dragRef.current = null;
+        }}
         className="fixed inset-0 w-full h-full cursor-grab active:cursor-grabbing"
       />
 
@@ -863,10 +955,20 @@ export const App = () => {
         </div>
       )}
 
-      {/* DIEGETIC TOP-RIGHT UTILITY PILLS (Focused during play; extras in menu) */}
+      {/* DIEGETIC TOP-RIGHT UTILITY PILLS (Focused during play; Castles directly accessible!) */}
       <div className="fixed top-3 right-3 z-20 flex items-center gap-1.5">
         {modal !== 'architect' ? (
           <>
+            <button
+              onClick={() => {
+                setMenuOpen(false);
+                setModal('archive');
+              }}
+              className="px-2.5 py-1.5 rounded-xl text-xs font-extrabold border shadow cursor-pointer transition bg-[#fde68a] border-[#855209] text-[#2c1d12] hover:brightness-105"
+              title="Play all 5 Fortress Archetypes & 7-Day Archive"
+            >
+              🏰<span className="hidden sm:inline"> Castles</span> ({castlesCleared}/{castleTotal})
+            </button>
             <button
               onClick={() => {
                 const next = !orbitOn;
@@ -995,33 +1097,51 @@ export const App = () => {
       {activeCastle && (modal === 'none' || (modal === 'architect' && archTesting)) && (
         <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 w-[calc(100%-1.5rem)] max-w-2xl flex flex-col items-center gap-2 pointer-events-none">
           {!hudStats.projectileFlying &&
-            (aimTarget && aimTarget !== 'ground' ? (
-              <div
-                className={`px-3 py-1 rounded-full border text-[11px] font-black tracking-wide shadow-lg backdrop-blur-sm ${
+            (() => {
+              const isFirstShotAiming =
+                !hasEverFired &&
+                !watchingReplay &&
+                shotsFired.length === 0 &&
+                !usedSlots.some(Boolean);
+              if (aimTarget && aimTarget !== 'ground') {
+                const targetLabel =
                   aimTarget === 'tnt'
-                    ? 'bg-red-950/90 border-red-400 text-red-200 animate-pulse'
+                    ? '🧨 TNT LOCKED!'
                     : aimTarget === 'crown'
-                      ? 'bg-amber-950/90 border-amber-300 text-amber-200 animate-pulse'
+                      ? '👑 CROWN TARGET!'
                       : aimTarget === 'wood'
-                        ? 'bg-[#2c1d12]/85 border-amber-500/60 text-amber-200'
-                        : 'bg-slate-900/85 border-slate-400/60 text-slate-200'
-                }`}
-              >
-                {aimTarget === 'tnt'
-                  ? '🧨 TNT LOCKED!'
-                  : aimTarget === 'crown'
-                    ? '👑 CROWN TARGET!'
-                    : aimTarget === 'wood'
-                      ? '🪵 TIMBER HIT'
-                      : '🧱 STONE WALL'}
-              </div>
-            ) : (
-              <div className="px-3 py-1 rounded-full bg-[#2c1d12]/80 border border-[#d4a853]/40 text-[11px] font-semibold text-[#fde68a] shadow">
-                {shotsFired.length === 0
-                  ? `Drag sky to aim • ${AMMO_INFO[currentAmmo].hint}`
-                  : `${AMMO_INFO[currentAmmo].icon} ${AMMO_INFO[currentAmmo].hint}`}
-              </div>
-            ))}
+                        ? '🪵 TIMBER HIT'
+                        : '🧱 STONE WALL';
+                return (
+                  <div
+                    className={`px-3 py-1 rounded-full border text-[11px] font-black tracking-wide shadow-lg backdrop-blur-sm text-center ${
+                      aimTarget === 'tnt'
+                        ? 'bg-red-950/90 border-red-400 text-red-200 animate-pulse'
+                        : aimTarget === 'crown'
+                          ? 'bg-amber-950/90 border-amber-300 text-amber-200 animate-pulse'
+                          : aimTarget === 'wood'
+                            ? 'bg-[#2c1d12]/85 border-amber-500/60 text-amber-200'
+                            : 'bg-slate-900/85 border-slate-400/60 text-slate-200'
+                    }`}
+                  >
+                    {targetLabel}
+                    {isFirstShotAiming && (
+                      <span className="font-semibold opacity-90">
+                        {' '}
+                        • 🎯 Ring = exact landing spot
+                      </span>
+                    )}
+                  </div>
+                );
+              }
+              return (
+                <div className="px-3 py-1 rounded-full bg-[#2c1d12]/80 border border-[#d4a853]/40 text-[11px] font-semibold text-[#fde68a] shadow text-center">
+                  {isFirstShotAiming
+                    ? 'Drag sky to aim • 🎯 Ring = exact landing spot'
+                    : `${AMMO_INFO[currentAmmo].icon} ${AMMO_INFO[currentAmmo].hint}`}
+                </div>
+              );
+            })()}
 
           <div className="w-full pointer-events-auto px-3 py-2.5 rounded-2xl bg-[#2c1d12]/90 border-2 border-[#d4a853]/70 shadow-2xl backdrop-blur-md flex flex-wrap items-center justify-between gap-2.5">
             {/* 3 Ammo Loadout Slots */}
@@ -1075,8 +1195,7 @@ export const App = () => {
               <button
                 onClick={() => {
                   if (archTesting) {
-                    toggleArchitectTest();
-                    toggleArchitectTest();
+                    startArchitectTest(archBlocks);
                   } else {
                     resetFortress();
                   }
@@ -1114,86 +1233,101 @@ export const App = () => {
 
       {/* ARCHITECT BOTTOM PALETTE */}
       {modal === 'architect' && !archTesting && (
-        <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 w-[calc(100%-1.5rem)] max-w-3xl px-3 py-2.5 rounded-2xl bg-[#2c1d12]/92 border-2 border-[#d4a853]/75 shadow-2xl backdrop-blur-md flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                ['wood', '🪵 Timber'],
-                ['stone', '🧱 Stone'],
-                ['tnt', '🧨 TNT'],
-                ['crown', '👑 Crown'],
-                ['erase', '🗑️ Erase'],
-              ] as [BlockMaterial | 'erase', string][]
-            ).map(([t, label]) => (
+        <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 w-[calc(100%-1.5rem)] max-w-3xl flex flex-col items-center gap-1.5 pointer-events-none">
+          <div className="px-3 py-1 rounded-full bg-[#2c1d12]/85 border border-[#d4a853]/50 text-[11px] font-semibold text-[#fde68a] shadow text-center">
+            Tap island to {archTool === 'erase' ? 'erase a block' : 'stack block'} • Drag anywhere to rotate camera ({archBlocks.length}/45 blocks)
+          </div>
+          <div className="w-full pointer-events-auto px-3 py-2.5 rounded-2xl bg-[#2c1d12]/92 border-2 border-[#d4a853]/75 shadow-2xl backdrop-blur-md flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ['wood', '🪵 Timber'],
+                  ['stone', '🧱 Stone'],
+                  ['tnt', '🧨 TNT'],
+                  ['crown', '👑 Crown'],
+                  ['erase', '🗑️ Erase'],
+                ] as [BlockMaterial | 'erase', string][]
+              ).map(([t, label]) => (
+                <button
+                  key={t}
+                  onClick={() => {
+                    setArchTool(t);
+                    engineRef.current?.setArchitectTool(t);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-extrabold border cursor-pointer ${
+                    archTool === t
+                      ? 'bg-[#fde68a] border-amber-700 text-[#2c1d12]'
+                      : 'bg-white/10 border-white/15 text-[#fdf6e3] hover:bg-white/20'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
               <button
-                key={t}
-                onClick={() => {
-                  setArchTool(t);
-                  engineRef.current?.setArchitectTool(t);
+                onClick={() => engineRef.current?.undoArchitectBlock()}
+                disabled={archBlocks.length === 0}
+                className="px-2.5 py-1.5 rounded-xl text-xs font-bold border bg-white/10 text-white border-white/15 hover:bg-white/20 disabled:opacity-35 cursor-pointer"
+                title="Undo last block"
+              >
+                ↩ Undo
+              </button>
+              <button
+                onClick={() => loadArchitectPreset('spire')}
+                className="px-2.5 py-1.5 rounded-xl text-xs font-bold border bg-amber-500/20 text-[#fde68a] border-amber-400/40 hover:bg-amber-500/30 cursor-pointer"
+                title="Load explosive TNT Spire starter"
+              >
+                ⚡ TNT Spire
+              </button>
+              <button
+                onClick={() => loadArchitectPreset('clear')}
+                className="px-2 py-1.5 rounded-xl text-xs font-bold border bg-white/10 text-rose-200 border-white/15 hover:bg-rose-950/60 cursor-pointer"
+                title="Clear all blocks"
+              >
+                Clear
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                value={archName}
+                onChange={(e) => setArchName(e.target.value)}
+                maxLength={32}
+                placeholder="Castle Name"
+                className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-black/30 border border-[#d4a853]/50 text-white w-28 sm:w-32 focus:outline-none"
+              />
+              <select
+                value={archTheme}
+                onChange={(e) => {
+                  const th = e.target.value as SkyThemeId;
+                  setArchTheme(th);
+                  engineRef.current?.applyTheme(th);
                 }}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-extrabold border cursor-pointer ${
-                  archTool === t
-                    ? 'bg-[#fde68a] border-amber-700 text-[#2c1d12]'
-                    : 'bg-white/10 border-white/15 text-[#fdf6e3] hover:bg-white/20'
+                className="px-2 py-1.5 rounded-xl text-xs font-bold bg-[#1d120a] border border-[#d4a853]/50 text-[#fde68a]"
+              >
+                {Object.values(SKY_THEMES).map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                onClick={toggleArchitectTest}
+                className="px-3 py-1.5 rounded-xl text-xs font-black bg-emerald-400 hover:bg-emerald-300 text-slate-950 cursor-pointer"
+              >
+                🎯 Test &amp; Verify
+              </button>
+              <button
+                disabled={!archProofShots || publishing}
+                onClick={handlePublishCastle}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-black ${
+                  archProofShots && !publishing
+                    ? 'bg-gradient-to-b from-[#fde68a] to-[#d99b26] text-[#2c1d12] cursor-pointer'
+                    : 'bg-white/10 text-white/35 cursor-not-allowed'
                 }`}
               >
-                {label}
+                {publishing ? 'Publishing...' : 'Publish →'}
               </button>
-            ))}
-            <button
-              onClick={() => {
-                const next = !orbitOn;
-                setOrbitOn(next);
-                engineRef.current?.setOrbitMode(next);
-              }}
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
-                orbitOn ? 'bg-sky-400 text-slate-950 border-sky-700' : 'bg-white/10 text-white border-white/15'
-              }`}
-            >
-              🔄 {orbitOn ? 'Placing' : 'Orbit'}
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              value={archName}
-              onChange={(e) => setArchName(e.target.value)}
-              maxLength={32}
-              placeholder="Castle Name"
-              className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-black/30 border border-[#d4a853]/50 text-white w-32 focus:outline-none"
-            />
-            <select
-              value={archTheme}
-              onChange={(e) => {
-                const th = e.target.value as SkyThemeId;
-                setArchTheme(th);
-                engineRef.current?.applyTheme(th);
-              }}
-              className="px-2 py-1.5 rounded-xl text-xs font-bold bg-[#1d120a] border border-[#d4a853]/50 text-[#fde68a]"
-            >
-              {Object.values(SKY_THEMES).map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-            <button
-              onClick={toggleArchitectTest}
-              className="px-3 py-1.5 rounded-xl text-xs font-black bg-emerald-400 hover:bg-emerald-300 text-slate-950 cursor-pointer"
-            >
-              🎯 Test & Verify
-            </button>
-            <button
-              disabled={!archProofShots || publishing}
-              onClick={handlePublishCastle}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-black ${
-                archProofShots && !publishing
-                  ? 'bg-gradient-to-b from-[#fde68a] to-[#d99b26] text-[#2c1d12] cursor-pointer'
-                  : 'bg-white/10 text-white/35 cursor-not-allowed'
-              }`}
-            >
-              {publishing ? 'Publishing...' : 'Publish →'}
-            </button>
+            </div>
           </div>
         </div>
       )}
@@ -1310,17 +1444,25 @@ export const App = () => {
             </div>
 
             <div className="flex flex-col gap-2">
-              <button
-                onClick={() => resetFortress()}
-                className="w-full py-2.5 rounded-xl font-black text-sm text-white bg-gradient-to-b from-[#ff7a29] to-[#dc2626] border-b-4 border-[#7f1d1d] cursor-pointer"
-              >
-                ↺{' '}
-                {hudStats.crownsClaimed >= activeCastle.crownCount
-                  ? shotsFired.length > 1
-                    ? 'Chase 1-Shot Collapse!'
-                    : 'Smash Again!'
-                  : 'Retry Fortress!'}
-              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={playNextFortress}
+                  className="py-2.5 rounded-xl font-black text-xs sm:text-sm text-slate-950 bg-gradient-to-b from-emerald-300 to-emerald-500 border-b-4 border-emerald-800 hover:brightness-105 cursor-pointer shadow"
+                >
+                  ⚔️ Next Castle →
+                </button>
+                <button
+                  onClick={() => resetFortress()}
+                  className="py-2.5 rounded-xl font-black text-xs sm:text-sm text-white bg-gradient-to-b from-[#ff7a29] to-[#dc2626] border-b-4 border-[#7f1d1d] hover:brightness-105 cursor-pointer"
+                >
+                  ↺{' '}
+                  {hudStats.crownsClaimed >= activeCastle.crownCount
+                    ? shotsFired.length > 1
+                      ? 'Chase 1-Shot!'
+                      : 'Smash Again!'
+                    : 'Retry!'}
+                </button>
+              </div>
               <div className={`grid gap-2 ${topReplay ? 'grid-cols-2' : 'grid-cols-3'}`}>
                 <button
                   disabled={sharing || reported}
@@ -1355,41 +1497,46 @@ export const App = () => {
                   🔨 Build
                 </button>
               </div>
-            </div>
-
-            {/* Single Re-engagement Loop Footer (Countdown + Subreddit Join) */}
-            <div className="flex items-center justify-between gap-2 pt-2 border-t border-dashed border-[#b48a46]/50 text-[11px]">
-              <span className="font-bold text-[#5e4733]">
-                {init.mode === 'daily'
-                  ? `⏳ Next fortress in ${nextCountdown}`
-                  : '⚔️ New daily castles at 00:00 UTC'}
-              </span>
               <button
                 disabled={subscribed || subscribing}
                 onClick={handleSubscribe}
-                className={`px-2.5 py-1 rounded-lg font-black border transition shrink-0 ${
+                className={`w-full py-2.5 rounded-xl text-xs font-black border-2 transition shadow-sm ${
                   subscribed
                     ? 'bg-emerald-100 border-emerald-500 text-emerald-800 cursor-default'
                     : 'bg-[#2c1d12] border-[#d4a853] text-[#fde68a] hover:brightness-110 cursor-pointer'
                 }`}
               >
                 {subscribed
-                  ? '✅ Joined!'
+                  ? `✅ Joined r/${init.subredditName ?? 'siegeday'}!`
                   : subscribing
                     ? 'Joining...'
-                    : `🔔 Join r/${init.subredditName ?? 'siegeday'}`}
+                    : `🔔 Join r/${init.subredditName ?? 'siegeday'} — Daily Fortresses`}
               </button>
+            </div>
+
+            {/* Countdown Footer */}
+            <div className="flex items-center justify-center pt-2 border-t border-dashed border-[#b48a46]/50 text-[11px]">
+              <span className="font-bold text-[#5e4733]">
+                {init.mode === 'daily'
+                  ? `⏳ Next fortress in ${nextCountdown}`
+                  : '⚔️ New daily castles at 00:00 UTC'}
+              </span>
             </div>
           </div>
         </div>
       )}
 
-      {/* 7-DAY ARCHIVE MODAL */}
+      {/* FORTRESS SELECT / 7-DAY GAUNTLET MODAL */}
       {modal === 'archive' && init && (
         <div className="fixed inset-0 z-30 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-sm rounded-2xl bg-[#f5ecd7] text-[#2c1d12] border-4 border-[#b48a46] p-5 shadow-2xl flex flex-col gap-3">
+          <div className="w-full max-w-md rounded-2xl bg-[#f5ecd7] text-[#2c1d12] border-4 border-[#b48a46] p-5 shadow-2xl flex flex-col gap-3 max-h-[88vh] overflow-y-auto">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-black">📅 Past Daily Fortresses</h2>
+              <div>
+                <h2 className="text-base font-black">🏰 Play All Fortresses</h2>
+                <div className="text-[11px] font-bold text-[#6e5239]">
+                  {castlesCleared}/{castleTotal} unique castles smashed this session
+                </div>
+              </div>
               <button
                 onClick={() => setModal('none')}
                 className="w-7 h-7 rounded-full bg-[#e6d7b8] font-bold text-xs cursor-pointer"
@@ -1400,22 +1547,50 @@ export const App = () => {
             <div className="flex flex-col gap-1.5">
               {init.recentDates.map((d, idx) => {
                 const s = getDailySiege(d);
+                const isCurrent = init.daily?.date === d && init.mode === 'daily';
+                const isCleared = clearedDates.includes(d);
+                const theme = SKY_THEMES[s.theme];
                 return (
                   <button
                     key={d}
                     onClick={() => void loadArchiveDate(d)}
-                    className="flex items-center justify-between px-3 py-2.5 rounded-xl text-xs bg-[#eadcbe] hover:bg-amber-200/70 border border-[#b48a46]/50 cursor-pointer text-left"
+                    className={`flex items-center justify-between px-3 py-2.5 rounded-xl text-xs border-2 cursor-pointer text-left transition ${
+                      isCurrent
+                        ? 'bg-amber-200/85 border-amber-700'
+                        : 'bg-[#eadcbe] hover:bg-amber-200/60 border-[#b48a46]/50'
+                    }`}
                   >
-                    <span className="font-black">
-                      Day #{s.dayNumber} {idx === 0 ? '(Today)' : ''}
-                    </span>
-                    <span className="text-[#5e4733]">
-                      {s.castle.name} • {d}
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className="w-3.5 h-3.5 rounded-full border border-black/30 shrink-0"
+                        style={{ background: `linear-gradient(135deg, ${theme.skyTop}, ${theme.skyHorizon})` }}
+                      />
+                      <div className="min-w-0">
+                        <div className="font-black truncate">
+                          {s.castle.name}{' '}
+                          {idx === 0 && <span className="text-[#9a3412]">(Today)</span>}
+                        </div>
+                        <div className="text-[10px] font-bold text-[#5e4733]">
+                          Day #{s.dayNumber} • {s.castle.difficulty ?? 'Medium'} • Par {s.castle.parShots ?? 2}
+                        </div>
+                      </div>
+                    </div>
+                    <span className="shrink-0 font-black text-[11px]">
+                      {isCleared ? '✅ Smashed' : isCurrent ? '▶ Playing' : 'Play →'}
                     </span>
                   </button>
                 );
               })}
             </div>
+            <button
+              onClick={() => {
+                setModal('none');
+                enterArchitect();
+              }}
+              className="w-full py-2.5 rounded-xl text-xs font-black bg-[#2c1d12] text-[#fde68a] hover:brightness-110 cursor-pointer"
+            >
+              🔨 Or Build &amp; Publish Your Own Castle →
+            </button>
           </div>
         </div>
       )}

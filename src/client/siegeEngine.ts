@@ -103,8 +103,11 @@ export class SiegeEngine {
   // Aiming & Arc preview
   private currentAim: ShotRecord = { ammo: 'boulder', yaw: 0, pitch: 0.44, power: 0.72 };
   private arcDots: THREE.Mesh[] = [];
-  private reticleRing: THREE.Mesh;
-  private reticleDot: THREE.Mesh;
+  private reticleGroup: THREE.Group;
+  private reticleRingMat: THREE.MeshBasicMaterial;
+  private reticleHalo: THREE.Mesh;
+  private reticleHaloMat: THREE.MeshBasicMaterial;
+  private reticleDotMat: THREE.MeshBasicMaterial;
   private showAimGuide = true;
   private lastAimTarget: BlockMaterial | 'ground' | null = null;
   private lastSplinterMs = 0;
@@ -243,28 +246,57 @@ export class SiegeEngine {
       this.arcDots.push(m);
     }
 
-    this.reticleRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.46, 0.72, 24),
-      new THREE.MeshBasicMaterial({
-        color: '#ff5722',
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.92,
-      })
-    );
-    this.reticleRing.visible = false;
-    this.scene.add(this.reticleRing);
+    this.reticleGroup = new THREE.Group();
+    this.reticleRingMat = new THREE.MeshBasicMaterial({
+      color: '#ff5722',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.96,
+      depthTest: false,
+    });
+    const mainRing = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.62, 24), this.reticleRingMat);
+    mainRing.renderOrder = 10;
+    this.reticleGroup.add(mainRing);
 
-    this.reticleDot = new THREE.Mesh(
-      new THREE.SphereGeometry(0.22, 12, 12),
-      new THREE.MeshBasicMaterial({
-        color: '#ff5722',
-        transparent: true,
-        opacity: 0.95,
-      })
-    );
-    this.reticleDot.visible = false;
-    this.scene.add(this.reticleDot);
+    const tickGeo = new THREE.PlaneGeometry(0.11, 0.3);
+    const tickCoords: [number, number, number][] = [
+      [0, 0.72, 0],
+      [0, -0.72, 0],
+      [0.72, 0, Math.PI / 2],
+      [-0.72, 0, Math.PI / 2],
+    ];
+    for (const [tx, ty, rz] of tickCoords) {
+      const tick = new THREE.Mesh(tickGeo, this.reticleRingMat);
+      tick.position.set(tx, ty, 0);
+      tick.rotation.z = rz;
+      tick.renderOrder = 10;
+      this.reticleGroup.add(tick);
+    }
+
+    this.reticleHaloMat = new THREE.MeshBasicMaterial({
+      color: '#ff5722',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.55,
+      depthTest: false,
+    });
+    this.reticleHalo = new THREE.Mesh(new THREE.RingGeometry(0.74, 0.86, 28), this.reticleHaloMat);
+    this.reticleHalo.renderOrder = 10;
+    this.reticleGroup.add(this.reticleHalo);
+
+    this.reticleDotMat = new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.98,
+      depthTest: false,
+    });
+    const centerDot = new THREE.Mesh(new THREE.CircleGeometry(0.17, 14), this.reticleDotMat);
+    centerDot.renderOrder = 11;
+    this.reticleGroup.add(centerDot);
+
+    this.reticleGroup.visible = false;
+    this.scene.add(this.reticleGroup);
 
     // Architect placement ghost
     this.architectGhost = new THREE.Mesh(
@@ -1030,8 +1062,7 @@ export class SiegeEngine {
       this.arcDots.forEach((d) => {
         d.visible = false;
       });
-      this.reticleRing.visible = false;
-      this.reticleDot.visible = false;
+      this.reticleGroup.visible = false;
       if (this.lastAimTarget !== null) {
         this.lastAimTarget = null;
         this.callbacks.onAimTarget?.(null);
@@ -1102,17 +1133,14 @@ export class SiegeEngine {
               ? '#ff7a29'
               : '#ffffff';
 
-      this.reticleRing.visible = true;
-      this.reticleRing.position.copy(reticlePos);
-      this.reticleRing.lookAt(this.camera.position);
-      (this.reticleRing.material as THREE.MeshBasicMaterial).color.set(colorHex);
-
-      this.reticleDot.visible = true;
-      this.reticleDot.position.copy(reticlePos);
-      (this.reticleDot.material as THREE.MeshBasicMaterial).color.set(colorHex);
+      this.reticleGroup.visible = true;
+      this.reticleGroup.position.copy(reticlePos);
+      this.reticleGroup.lookAt(this.camera.position);
+      this.reticleRingMat.color.set(colorHex);
+      this.reticleHaloMat.color.set(colorHex);
+      this.reticleDotMat.color.set(hitTarget === 'ground' ? '#fde68a' : '#ffffff');
     } else {
-      this.reticleRing.visible = false;
-      this.reticleDot.visible = false;
+      this.reticleGroup.visible = false;
     }
 
     if (hitTarget !== this.lastAimTarget) {
@@ -1386,6 +1414,10 @@ export class SiegeEngine {
 
   public setArchitectMode(enabled: boolean, blocks?: CastleBlockDef[], theme?: SkyThemeId) {
     this.architectMode = enabled;
+    this.shotFlying = false;
+    this.activeClusterShot = false;
+    this.settleTimer = 0;
+    this.slowMoTimer = 0;
     this.architectGhost.visible = enabled && this.architectTool !== 'erase';
     if (enabled && blocks) {
       this.architectBlocks = [...blocks];
@@ -1399,6 +1431,7 @@ export class SiegeEngine {
         crownCount: this.architectBlocks.filter((b) => b.material === 'crown').length,
       });
     }
+    this.emitState();
     this.updateArcPreview();
   }
 
@@ -1509,6 +1542,22 @@ export class SiegeEngine {
     this.architectBlocks = [...this.architectBlocks, nextBlock];
     this.spawnCastleBlock(nextBlock);
     this.crownsTotal = this.architectBlocks.filter((b) => b.material === 'crown').length;
+    this.emitState();
+    this.callbacks.onArchitectPlace?.(this.architectBlocks);
+  }
+
+  public undoArchitectBlock() {
+    if (!this.architectMode || this.architectBlocks.length === 0) return;
+    this.architectBlocks = this.architectBlocks.slice(0, -1);
+    this.loadCastle({
+      id: 'architect-draft',
+      name: 'Custom Citadel',
+      subtitle: 'Architect Studio',
+      theme: this.castle?.theme ?? 'sunlit-meadow',
+      ammoLoadout: ['boulder', 'cluster', 'bomb'],
+      blocks: this.architectBlocks,
+      crownCount: this.architectBlocks.filter((b) => b.material === 'crown').length,
+    });
     this.callbacks.onArchitectPlace?.(this.architectBlocks);
   }
 
@@ -1538,8 +1587,10 @@ export class SiegeEngine {
       }
       const simDt = rawDt * timeScale;
 
-      // Step physics
-      this.world.step(1 / 60, simDt, 3);
+      // Step physics (paused during Architect edit mode so placed blocks stay rock-solid!)
+      if (!this.architectMode) {
+        this.world.step(1 / 60, simDt, 3);
+      }
 
       // Drifting clouds
       for (let i = 0; i < this.clouds.length; i++) {
@@ -1595,54 +1646,63 @@ export class SiegeEngine {
       }
 
       // Sync blocks & detect crown claims / ocean splashes / destruction %
-      let displacedCount = 0;
-      const nonCrownTotal = Math.max(
-        1,
-        this.blocks.filter((b) => b.def.material !== 'crown').length
-      );
-
-      for (const b of this.blocks) {
-        b.mesh.position.set(b.body.position.x, b.body.position.y, b.body.position.z);
-        b.mesh.quaternion.set(
-          b.body.quaternion.x,
-          b.body.quaternion.y,
-          b.body.quaternion.z,
-          b.body.quaternion.w
+      if (this.architectMode) {
+        // Keep placed blocks rock-solid at their exact grid positions during edit mode
+        for (const b of this.blocks) {
+          if (b.def.material === 'crown') {
+            b.mesh.rotation.y += rawDt * 1.8;
+          }
+        }
+      } else {
+        let displacedCount = 0;
+        const nonCrownTotal = Math.max(
+          1,
+          this.blocks.filter((b) => b.def.material !== 'crown').length
         );
 
-        const distFromSpawn = b.mesh.position.distanceTo(b.spawnPos);
-        if (b.def.material !== 'crown' && (distFromSpawn > 1.0 || b.mesh.position.y < -0.5)) {
-          b.displaced = true;
-        }
-        if (b.displaced) displacedCount++;
-
-        if (b.def.material === 'crown') {
-          b.mesh.rotation.y += rawDt * 1.8;
-          if (!b.claimed) {
-            b.mesh.position.y += Math.sin(timeSec * 3.5 + b.spawnPos.x) * 0.05;
-          }
-          if (!b.claimed && (distFromSpawn > 2.0 || b.mesh.position.y < -0.5)) {
-            this.claimCrown(b);
-          }
-        }
-
-        // Ocean splash when falling into water
-        if (!b.splashed && b.body.position.y < -2.8) {
-          b.splashed = true;
-          siegeAudio.playSplash();
-          this.spawnBurst(
-            new THREE.Vector3(b.body.position.x, -3.0, b.body.position.z),
-            '#e0f7fa',
-            12,
-            7.5
+        for (const b of this.blocks) {
+          b.mesh.position.set(b.body.position.x, b.body.position.y, b.body.position.z);
+          b.mesh.quaternion.set(
+            b.body.quaternion.x,
+            b.body.quaternion.y,
+            b.body.quaternion.z,
+            b.body.quaternion.w
           );
-        }
-      }
 
-      const nextDestruct = Math.min(100, Math.round((displacedCount / nonCrownTotal) * 100));
-      if (nextDestruct !== this.destructionPct) {
-        this.destructionPct = nextDestruct;
-        this.emitState();
+          const distFromSpawn = b.mesh.position.distanceTo(b.spawnPos);
+          if (b.def.material !== 'crown' && (distFromSpawn > 1.0 || b.mesh.position.y < -0.5)) {
+            b.displaced = true;
+          }
+          if (b.displaced) displacedCount++;
+
+          if (b.def.material === 'crown') {
+            b.mesh.rotation.y += rawDt * 1.8;
+            if (!b.claimed) {
+              b.mesh.position.y += Math.sin(timeSec * 3.5 + b.spawnPos.x) * 0.05;
+            }
+            if (!b.claimed && (distFromSpawn > 2.0 || b.mesh.position.y < -0.5)) {
+              this.claimCrown(b);
+            }
+          }
+
+          // Ocean splash when falling into water
+          if (!b.splashed && b.body.position.y < -2.8) {
+            b.splashed = true;
+            siegeAudio.playSplash();
+            this.spawnBurst(
+              new THREE.Vector3(b.body.position.x, -3.0, b.body.position.z),
+              '#e0f7fa',
+              12,
+              7.5
+            );
+          }
+        }
+
+        const nextDestruct = Math.min(100, Math.round((displacedCount / nonCrownTotal) * 100));
+        if (nextDestruct !== this.destructionPct) {
+          this.destructionPct = nextDestruct;
+          this.emitState();
+        }
       }
 
       // Sync projectiles & check settle
@@ -1778,11 +1838,15 @@ export class SiegeEngine {
       this.camera.position.copy(finalPos);
       this.camera.lookAt(this.camLookCurrent);
 
-      // Gentle reticle pulse & face camera
-      if (this.reticleRing.visible) {
-        const sc = 1 + Math.sin(timeSec * 6) * 0.14;
-        this.reticleRing.scale.set(sc, sc, sc);
-        this.reticleRing.lookAt(this.camera.position);
+      // Crisp pulsing bullseye + crosshair reticle facing camera
+      if (this.reticleGroup.visible) {
+        const pulse = (Math.sin(timeSec * 6) + 1) * 0.5;
+        const sc = 0.94 + pulse * 0.14;
+        this.reticleGroup.scale.setScalar(sc);
+        const haloSc = 1.0 + pulse * 0.34;
+        this.reticleHalo.scale.setScalar(haloSc);
+        this.reticleHaloMat.opacity = 0.62 * (1 - pulse * 0.65);
+        this.reticleGroup.lookAt(this.camera.position);
       }
 
       this.renderer.render(this.scene, this.camera);

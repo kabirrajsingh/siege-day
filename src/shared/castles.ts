@@ -113,14 +113,17 @@ export function getTodayUTC(): string {
 
 export function getRecentDates(days = 7): string[] {
   const now = Date.now();
-  return Array.from({ length: days }, (_, i) =>
+  const dates = Array.from({ length: days }, (_, i) =>
     new Date(now - i * 86400000).toISOString().slice(0, 10)
   );
+  const valid = dates.filter((d) => d >= EPOCH_DATE);
+  return valid.length > 0 ? valid : [dates[0]!];
 }
 
 export function getDayNumber(dateStr: string): number {
   const epoch = Date.parse(`${EPOCH_DATE}T00:00:00Z`);
   const cur = Date.parse(`${dateStr}T00:00:00Z`);
+  if (Number.isNaN(cur)) return 1;
   return Math.max(1, Math.floor((cur - epoch) / 86400000) + 1);
 }
 

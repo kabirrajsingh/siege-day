@@ -9,9 +9,15 @@ SIEGE DAY is a sunlit low-poly 3D physics destruction game built natively for Re
 - **Play Live on Reddit:** https://www.reddit.com/r/siege_day_3d_dev
 - **Daily Demo Post:** https://www.reddit.com/r/siege_day_3d_dev/comments/1ybwjk2/siege_day_3_the_domino_colonnade_emerald_cove/
 - **Custom Architect UGC Post:** https://www.reddit.com/r/siege_day_3d_dev/comments/1ybx3so/siege_day_architect_skyline_bastion_by_usame_wave/
-- **Demo Video (<1 min):** https://youtu.be/MHnm15m5PPo
+- **Demo Video (<1 min):** https://youtu.be/_odXDnupfXs
 - **Devvit App:** https://developers.reddit.com/apps/siege-day-3d
 - **Devpost Submission:** https://devpost.com/software/siege-day
+
+## Updated from Player Feedback (Dec 5)
+
+- **Landing marker:** a pulsing bullseye ring shows where the shot will land, plus a one-time hint on your first shot.
+- **Castle switcher:** the `🏰 Castles` button lets you play all 5 fortress designs, and the victory card has a `⚔️ Next Castle` button.
+- **Architect builder fixes:** blocks stay put while you build, aiming works in Test & Verify, resetting keeps you in test mode, an Undo button, and a TNT Spire starter layout.
 
 ---
 
@@ -35,7 +41,8 @@ SIEGE DAY is a sunlit low-poly 3D physics destruction game built natively for Re
 - **Focused Gameplay & End-State Loop (`game.tsx`):** Zero setup screens, contextual ammo micro-hints, collapsed secondary menu (`☰`) during active combat, and a single unified Victory card with leaderboard, `#1` 3D replay, comment Siege Report, native Share Sheet friend challenges (`showShareSheet` / `getShareData`), UTC next-fortress countdown, and 1-tap `Join r/{subreddit}` subscribe CTA.
 - **Devvit Journeys & Reddit Games Tab Telemetry:** Wires `@devvit/analytics` Journeys (`appReady`, `startJourney`, `progress`, `interaction`, `endJourney`) with `permissions.journeys` enabled and privacy-clean non-PII events.
 - **3D Siege Replays in Redis:** Stores each player's compact `ShotRecord[]` (`{ ammo, yaw, pitch, power, splitAtSec }`) so anyone can watch the `#1` commander's winning demolition play out live in 3D.
-- **3D Castle Architect (UGC):** Snap-grid 3D block builder (`Timber`, `Stone`, `TNT`, `Crown`, `Erase`) with sky theme picker — requires landing a verified demolition test before publishing as a playable Reddit post.
+- **3D Castle Architect (UGC):** Snap-grid 3D block builder (`Timber`, `Stone`, `TNT`, `Crown`, `Erase`, Undo) with sky theme picker and a TNT Spire starter layout — requires landing a verified demolition test before publishing as a playable Reddit post.
+- **`🏰 Castles` Switcher:** Jump between all 5 fortress designs from the HUD, with a cleared counter and a `⚔️ Next Castle` button on the victory card.
 - **Automated Daily Posts, 7-Day Archive & Web Audio SFX:** `00:00 UTC` Devvit scheduler + zero-asset procedural sound effects.
 
 ---

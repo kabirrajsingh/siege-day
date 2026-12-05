@@ -2,3 +2,5 @@ node_modules
 .DS_Store
 dist
 .env
+*.mp4
+REDDIT_POST_DRAFTS.md

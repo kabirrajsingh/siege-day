@@ -167,14 +167,38 @@ export function computeSiegeScore(
   crownsTotal: number,
   shotsUsed: number,
   maxShots: number,
-  destructionPct: number
+  destructionPct: number,
+  shots?: ShotRecord[]
 ): number {
   const crownPts = crownsClaimed * 500;
-  const clearBonus = crownsClaimed >= crownsTotal && crownsTotal > 0 ? 1000 : 0;
-  const unusedShotsBonus =
-    crownsClaimed >= crownsTotal ? Math.max(0, maxShots - shotsUsed) * 900 : 0;
+  const cleared = crownsClaimed >= crownsTotal && crownsTotal > 0;
+  const clearBonus = cleared ? 1000 : 0;
+  const unusedShotsBonus = cleared ? Math.max(0, maxShots - shotsUsed) * 900 : 0;
   const destructPts = Math.round(Math.min(100, Math.max(0, destructionPct)) * 12);
-  return crownPts + clearBonus + unusedShotsBonus + destructPts;
+
+  let finessePts = 0;
+  if (cleared && shots && shots.length > 0) {
+    const usedBomb = shots.some((s) => s.ammo === 'bomb');
+    const usedSplit = shots.some(
+      (s) =>
+        s.ammo === 'cluster' &&
+        typeof s.splitAtSec === 'number' &&
+        Number.isFinite(s.splitAtSec) &&
+        s.splitAtSec >= 0
+    );
+    const ammoBonus = (!usedBomb ? 120 : 0) + (usedSplit ? 60 : 0);
+
+    const avgPower =
+      shots.reduce((sum, s) => {
+        const p = Number.isFinite(s.power) ? Math.max(0.35, Math.min(1.0, s.power)) : 1.0;
+        return sum + p;
+      }, 0) / shots.length;
+    const powerBonus = Math.max(0, Math.min(120, Math.round((1 - avgPower) * 180)));
+
+    finessePts = Math.max(15, Math.min(240, ammoBonus + powerBonus));
+  }
+
+  return crownPts + clearBonus + unusedShotsBonus + destructPts + finessePts;
 }
 
 export function launchVelocityFromShot(shot: ShotRecord): { x: number; y: number; z: number } {
@@ -469,7 +493,7 @@ export function getDailySiege(dateStr: string): DailySiegeDef {
       crownsTotal: crownCount,
       shotsUsed: 1,
       destructionPct: 84,
-      score: computeSiegeScore(crownCount, crownCount, 1, 3, 84),
+      score: computeSiegeScore(crownCount, crownCount, 1, 3, 84, [built.hintShot]),
       isSeeded: true,
     },
   ];

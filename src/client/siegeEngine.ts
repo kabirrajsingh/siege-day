@@ -16,6 +16,8 @@ import type {
 } from '../shared/types';
 import { siegeAudio } from './audio';
 
+export type ArchitectTool = BlockMaterial | 'plank' | 'erase';
+
 export type EngineCallbacks = {
   onStateChange?: (state: {
     crownsClaimed: number;
@@ -101,7 +103,7 @@ export class SiegeEngine {
   private armWhipAnim = 0;
 
   // Aiming & Arc preview
-  private currentAim: ShotRecord = { ammo: 'boulder', yaw: 0, pitch: 0.44, power: 0.72 };
+  private currentAim: ShotRecord = { ammo: 'boulder', yaw: 0.22, pitch: 0.49, power: 0.62 };
   private arcDots: THREE.Mesh[] = [];
   private reticleGroup: THREE.Group;
   private reticleRingMat: THREE.MeshBasicMaterial;
@@ -145,7 +147,7 @@ export class SiegeEngine {
 
   // Architect UGC state
   private architectMode = false;
-  private architectTool: BlockMaterial | 'erase' = 'wood';
+  private architectTool: ArchitectTool = 'wood';
   private architectGhost: THREE.Mesh;
   private architectBlocks: CastleBlockDef[] = [];
   private raycaster = new THREE.Raycaster();
@@ -1435,7 +1437,7 @@ export class SiegeEngine {
     this.updateArcPreview();
   }
 
-  public setArchitectTool(tool: BlockMaterial | 'erase') {
+  public setArchitectTool(tool: ArchitectTool) {
     this.architectTool = tool;
     if (!this.architectMode || tool === 'erase') {
       this.architectGhost.visible = false;
@@ -1444,8 +1446,9 @@ export class SiegeEngine {
     this.architectGhost.visible = true;
     const dims = this.toolDims(tool);
     this.architectGhost.scale.set(dims.sx, dims.sy, dims.sz);
-    const colorMap: Record<BlockMaterial, string> = {
+    const colorMap: Record<Exclude<ArchitectTool, 'erase'>, string> = {
       wood: '#c98a4b',
+      plank: '#d59352',
       stone: '#94a3b8',
       tnt: '#ef4444',
       crown: '#facc15',
@@ -1453,8 +1456,9 @@ export class SiegeEngine {
     (this.architectGhost.material as THREE.MeshBasicMaterial).color.set(colorMap[tool]);
   }
 
-  private toolDims(tool: BlockMaterial): { sx: number; sy: number; sz: number } {
+  private toolDims(tool: Exclude<ArchitectTool, 'erase'>): { sx: number; sy: number; sz: number } {
     if (tool === 'wood') return { sx: 0.75, sy: 2.0, sz: 0.85 };
+    if (tool === 'plank') return { sx: 3.0, sy: 0.48, sz: 0.9 };
     if (tool === 'stone') return { sx: 1.8, sy: 0.9, sz: 0.95 };
     if (tool === 'tnt') return { sx: 0.95, sy: 1.05, sz: 0.95 };
     return { sx: 0.85, sy: 0.85, sz: 0.85 };
@@ -1462,20 +1466,68 @@ export class SiegeEngine {
 
   private getSnapPlacement(ndcX: number, ndcY: number): { x: number; y: number; z: number } | null {
     this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+
+    // 1. Raycast existing placed blocks first — snap cleanly onto exact block top-face center!
+    const blockHits = this.raycaster.intersectObjects(this.castleGroup.children, true);
+    if (blockHits.length > 0) {
+      let obj: THREE.Object3D | null = blockHits[0]!.object;
+      while (obj && obj.parent !== this.castleGroup) obj = obj.parent;
+      const hitBlock = this.blocks.find((b) => b.mesh === obj);
+      if (hitBlock) {
+        const bx = hitBlock.def.x;
+        const bz = hitBlock.def.z;
+        let topY = hitBlock.def.y + hitBlock.def.sy / 2;
+        for (const b of this.architectBlocks) {
+          if (
+            Math.abs(b.x - bx) < 0.05 &&
+            Math.abs(b.z - bz) < 0.05 &&
+            b.y - b.sy / 2 >= hitBlock.def.y - 0.01
+          ) {
+            topY = Math.max(topY, b.y + b.sy / 2);
+          }
+        }
+        return {
+          x: Math.round(bx * 100) / 100,
+          y: Math.round(topY * 100) / 100,
+          z: Math.round(bz * 100) / 100,
+        };
+      }
+    }
+
+    // 2. Empty island ground — snap cleanly to 1.0-unit grid with exact matching footprint check
     const hit = new THREE.Vector3();
     if (!this.raycaster.ray.intersectPlane(this.plateauPlane, hit)) return null;
-    const gx = Math.round(hit.x * 2) / 2;
-    const gz = Math.round(hit.z * 2) / 2;
-    if (Math.abs(gx) > 6.0 || Math.abs(gz) > 5.0) return null;
+    const gx = Math.round(hit.x);
+    const gz = Math.round(hit.z);
+    if (Math.abs(gx) > 6 || Math.abs(gz) > 5) return null;
 
-    // Compute exact stack top at (gx, gz)
     let topY = 0;
     for (const b of this.architectBlocks) {
-      if (Math.abs(b.x - gx) < (b.sx + 0.5) * 0.5 && Math.abs(b.z - gz) < (b.sz + 0.5) * 0.5) {
+      if (Math.abs(b.x - gx) < 0.45 && Math.abs(b.z - gz) < 0.45) {
         topY = Math.max(topY, b.y + b.sy / 2);
       }
     }
-    return { x: gx, y: topY, z: gz };
+
+    // Allow horizontal planks to cleanly bridge two level flanking pillars at (gx, gz)
+    if (topY === 0 && this.architectTool === 'plank') {
+      let leftTop = 0;
+      let rightTop = 0;
+      for (const b of this.architectBlocks) {
+        if (Math.abs(b.z - gz) < 0.45) {
+          const dx = b.x - gx;
+          if (dx < -0.25 && dx >= -1.65) {
+            leftTop = Math.max(leftTop, b.y + b.sy / 2);
+          } else if (dx > 0.25 && dx <= 1.65) {
+            rightTop = Math.max(rightTop, b.y + b.sy / 2);
+          }
+        }
+      }
+      if (leftTop > 0 && rightTop > 0 && Math.abs(leftTop - rightTop) < 0.15) {
+        topY = Math.max(leftTop, rightTop);
+      }
+    }
+
+    return { x: gx, y: Math.round(topY * 100) / 100, z: gz };
   }
 
   public hoverArchitect(clientX: number, clientY: number) {
@@ -1529,9 +1581,10 @@ export class SiegeEngine {
     if (!snap) return;
 
     const dims = this.toolDims(this.architectTool);
+    const material: BlockMaterial = this.architectTool === 'plank' ? 'wood' : this.architectTool;
     const nextBlock: CastleBlockDef = {
       id: `u-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
-      material: this.architectTool,
+      material,
       x: snap.x,
       y: Math.round((snap.y + dims.sy / 2) * 100) / 100,
       z: snap.z,
@@ -1544,6 +1597,7 @@ export class SiegeEngine {
     this.crownsTotal = this.architectBlocks.filter((b) => b.material === 'crown').length;
     this.emitState();
     this.callbacks.onArchitectPlace?.(this.architectBlocks);
+    this.hoverArchitect(clientX, clientY);
   }
 
   public undoArchitectBlock() {

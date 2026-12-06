@@ -207,7 +207,8 @@ api.get('/init', async (c) => {
         customCastle.crownCount,
         customCastle.proofShots.length,
         customCastle.ammoLoadout.length,
-        80
+        80,
+        customCastle.proofShots
       ),
     };
 
@@ -302,7 +303,8 @@ api.post('/submit-siege', async (c) => {
     castle.crownCount,
     shotsUsed,
     castle.ammoLoadout.length,
-    destructionPct
+    destructionPct,
+    shots
   );
 
   const progRaw = await redis.get(progKey);

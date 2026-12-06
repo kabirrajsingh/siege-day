@@ -25,6 +25,10 @@ export const createCustomCastlePost = async (custom: CustomCastleDef) => {
   const theme = SKY_THEMES[custom.theme];
   const post = await reddit.submitCustomPost({
     title: `⚔️ SIEGE DAY Architect: "${custom.name}" by u/${custom.creator} (${theme.name})`,
+    runAs: 'USER',
+    userGeneratedContent: {
+      text: `${custom.name} — ${custom.blocks.length} blocks, ${custom.crownCount} crowns (${theme.name})`,
+    },
     postData: {
       mode: 'custom',
       customCastleId: custom.id,

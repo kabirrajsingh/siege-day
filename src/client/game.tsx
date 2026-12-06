@@ -15,6 +15,7 @@ import { createRoot } from 'react-dom/client';
 import {
   computeSiegeScore,
   formatDisplayDate,
+  formatShortDate,
   getDailySiege,
   getRecentDates,
   getTimeUntilNextUTC,
@@ -64,9 +65,9 @@ function getStartingAim(
     parity = Math.abs(hash) % 2;
   }
   return {
-    yaw: parity === 0 ? 0.22 : -0.22,
-    pitch: 0.49,
-    power: 0.62,
+    yaw: parity === 0 ? 0.25 : -0.25,
+    pitch: 0.23,
+    power: 0.4,
   };
 }
 
@@ -158,9 +159,9 @@ export const App = () => {
   const [usedSlots, setUsedSlots] = useState<boolean[]>([false, false, false]);
   const [selectedSlot, setSelectedSlot] = useState(0);
   const [aim, setAim] = useState<{ yaw: number; pitch: number; power: number }>({
-    yaw: 0.22,
-    pitch: 0.49,
-    power: 0.62,
+    yaw: 0.25,
+    pitch: 0.23,
+    power: 0.4,
   });
   const [shotsFired, setShotsFired] = useState<ShotRecord[]>([]);
   const [hasEverFired, setHasEverFired] = useState(false);
@@ -175,7 +176,7 @@ export const App = () => {
   });
   const [roundScore, setRoundScore] = useState<number | null>(null);
   const [watchingReplay, setWatchingReplay] = useState<string | null>(null);
-  const [aimTarget, setAimTarget] = useState<BlockMaterial | 'ground' | null>(null);
+  const [aimTarget, setAimTarget] = useState<BlockMaterial | 'ground' | 'water' | null>(null);
   const [eventPopup, setEventPopup] = useState<{
     id: number;
     label: string;
@@ -547,18 +548,41 @@ export const App = () => {
     return () => window.clearInterval(timer);
   }, []);
 
-  // Spacebar to fire or split mid-air
+  // Keyboard controls: Space to fire/split, Arrows/WASD to fine-tune aim, Q/E for power
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (modal !== 'none' && !(modal === 'architect' && archTesting)) return;
+      const tag = (e.target as HTMLElement | null)?.tagName?.toUpperCase();
+      if (tag && ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
       if (e.code === 'Space') {
         e.preventDefault();
         handleFire();
+        return;
+      }
+      if (hudStats.projectileFlying) return;
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+        e.preventDefault();
+        setAim((prev) => ({ ...prev, yaw: Math.max(-0.56, prev.yaw - 0.025) }));
+      } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+        e.preventDefault();
+        setAim((prev) => ({ ...prev, yaw: Math.min(0.56, prev.yaw + 0.025) }));
+      } else if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+        e.preventDefault();
+        setAim((prev) => ({ ...prev, pitch: Math.min(0.82, prev.pitch + 0.022) }));
+      } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+        e.preventDefault();
+        setAim((prev) => ({ ...prev, pitch: Math.max(0.18, prev.pitch - 0.022) }));
+      } else if (e.key === 'e' || e.key === 'E' || e.key === '=' || e.key === '+') {
+        e.preventDefault();
+        setAim((prev) => ({ ...prev, power: Math.min(1.0, prev.power + 0.04) }));
+      } else if (e.key === 'q' || e.key === 'Q' || e.key === '-') {
+        e.preventDefault();
+        setAim((prev) => ({ ...prev, power: Math.max(0.35, prev.power - 0.04) }));
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [archTesting, handleFire, modal]);
+  }, [archTesting, handleFire, hudStats.projectileFlying, modal]);
 
   // Watch #1 (or any) 3D Siege Replay
   const playReplay = useCallback(
@@ -972,35 +996,53 @@ export const App = () => {
         className="fixed inset-0 w-full h-full cursor-grab active:cursor-grabbing"
       />
 
-      {/* DIEGETIC TOP-LEFT CREST (Floating over 3D sky, zero heavy bar) */}
-      {activeCastle && (
-        <div className="fixed top-3 left-3 z-20 flex flex-col items-start sm:flex-row sm:items-center gap-1.5 max-w-[calc(100%-8.25rem)] sm:max-w-[calc(100%-12rem)] pointer-events-none">
-          <div className="px-3 py-1.5 rounded-xl bg-[#2c1d12]/88 border border-[#d4a853]/70 text-[#fde68a] shadow-lg backdrop-blur-sm max-w-full">
-            <div className="text-[10px] font-black tracking-widest uppercase opacity-80 truncate">
-              {modal === 'architect'
-                ? '🔨 Architect Studio'
-                : watchingReplay
-                  ? `👑 Replay: ${watchingReplay}`
-                  : init?.mode === 'custom' && init.customCastle
-                    ? `⚔️ Built by u/${init.customCastle.creator}`
-                    : init?.daily
-                      ? `🏰 Day #${init.daily.dayNumber} • ${formatDisplayDate(init.daily.date)}`
-                      : `🏰 ${SKY_THEMES[activeCastle.theme].name}`}
+      {/* DIEGETIC TOP-LEFT CREST (Floating over 3D sky, zero mobile overlap) */}
+      {activeCastle && (() => {
+        const shotsRemaining = usedSlots.filter((u) => !u).length;
+        return (
+          <div className="fixed top-3 left-3 z-20 flex flex-col items-start sm:flex-row sm:items-center gap-1.5 max-w-[calc(100%-10.25rem)] sm:max-w-[calc(100%-14rem)] pointer-events-none">
+            <div className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#2c1d12]/88 border border-[#d4a853]/70 text-[#fde68a] shadow-lg backdrop-blur-sm max-w-full min-w-0">
+              <div className="text-[10px] font-black tracking-wider uppercase opacity-85 truncate">
+                {modal === 'architect'
+                  ? '🔨 Architect Studio'
+                  : watchingReplay
+                    ? `👑 Replay: ${watchingReplay}`
+                    : init?.mode === 'custom' && init.customCastle
+                      ? `⚔️ Built by u/${init.customCastle.creator}`
+                      : init?.daily
+                        ? (
+                          <>
+                            🏰 Day #{init.daily.dayNumber}
+                            <span className="sm:hidden"> • {formatShortDate(init.daily.date)}</span>
+                            <span className="hidden sm:inline"> • {formatDisplayDate(init.daily.date)}</span>
+                            {activeCastle.parShots ? ` • Par ${activeCastle.parShots}` : ''}
+                          </>
+                        )
+                        : `🏰 ${SKY_THEMES[activeCastle.theme].name}`}
+              </div>
+              <div className="text-xs sm:text-sm font-black text-[#fff8e7] leading-tight truncate">
+                {modal === 'architect' ? archName : activeCastle.name}
+              </div>
             </div>
-            <div className="text-xs sm:text-sm font-black text-[#fff8e7] leading-tight truncate">
-              {modal === 'architect' ? archName : activeCastle.name}
-            </div>
-          </div>
 
-          <div className="px-2.5 py-1.5 rounded-xl bg-[#f5ecd7]/92 border-2 border-[#b48a46] text-[#2c1d12] font-black text-xs shadow-lg flex items-center gap-2">
-            <span>
-              👑 {hudStats.crownsClaimed}/{hudStats.crownsTotal}
-            </span>
-            <span className="opacity-35">|</span>
-            <span>💥 {hudStats.destructionPct}%</span>
+            <div className="px-2.5 py-1.5 rounded-xl bg-[#f5ecd7]/92 border-2 border-[#b48a46] text-[#2c1d12] font-black text-xs shadow-lg flex items-center gap-1.5 shrink-0">
+              <span>
+                👑 {hudStats.crownsClaimed}/{hudStats.crownsTotal}
+              </span>
+              <span className="opacity-35">|</span>
+              <span>💥 {hudStats.destructionPct}%</span>
+              {(modal === 'none' || archTesting) && (
+                <>
+                  <span className="opacity-35">|</span>
+                  <span className={shotsRemaining === 1 ? 'text-[#b91c1c]' : ''} title="Shots remaining">
+                    🎯 {shotsRemaining}
+                  </span>
+                </>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* DIEGETIC TOP-RIGHT UTILITY PILLS (Focused during play; Castles directly accessible!) */}
       <div className="fixed top-3 right-3 z-20 flex items-center gap-1.5">
@@ -1156,6 +1198,13 @@ export const App = () => {
                 !watchingReplay &&
                 shotsFired.length === 0 &&
                 !usedSlots.some(Boolean);
+              if (aimTarget === 'water') {
+                return (
+                  <div className="px-3 py-1 rounded-full bg-sky-950/90 border border-sky-400/75 text-[11px] font-bold text-sky-100 shadow-lg backdrop-blur-sm text-center">
+                    🌊 Overshooting island — drag down or lower PWR
+                  </div>
+                );
+              }
               if (aimTarget && aimTarget !== 'ground') {
                 const targetLabel =
                   aimTarget === 'tnt'
@@ -1187,7 +1236,7 @@ export const App = () => {
                       isFirstShotAiming && (
                         <span className="font-semibold opacity-90">
                           {' '}
-                          • 🎯 Ring = exact landing spot
+                          • Drag anywhere to move 🎯 onto 🧨 TNT or 👑
                         </span>
                       )
                     )}
@@ -1204,7 +1253,7 @@ export const App = () => {
               return (
                 <div className="px-3 py-1 rounded-full bg-[#2c1d12]/80 border border-[#d4a853]/40 text-[11px] font-semibold text-[#fde68a] shadow text-center">
                   {isFirstShotAiming
-                    ? 'Drag sky to aim • 🎯 Ring = exact landing spot'
+                    ? 'Drag anywhere to aim • Move 🎯 onto 🧨 TNT or 👑'
                     : `${AMMO_INFO[currentAmmo].icon} ${AMMO_INFO[currentAmmo].hint}`}
                 </div>
               );
@@ -1304,11 +1353,11 @@ export const App = () => {
           <div className="px-3 py-1 rounded-full bg-[#2c1d12]/85 border border-[#d4a853]/50 text-[11px] font-semibold text-[#fde68a] shadow text-center">
             Tap island or block top to {archTool === 'erase' ? 'erase a block' : 'snap block'} • Drag anywhere to rotate camera ({archBlocks.length}/45 blocks)
           </div>
-          <div className="w-full pointer-events-auto px-3 py-2.5 rounded-2xl bg-[#2c1d12]/92 border-2 border-[#d4a853]/75 shadow-2xl backdrop-blur-md flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="w-full pointer-events-auto px-2.5 py-2 rounded-2xl bg-[#2c1d12]/92 border-2 border-[#d4a853]/75 shadow-2xl backdrop-blur-md flex flex-col gap-1.5">
+            <div className="flex flex-wrap items-center gap-1">
               {(
                 [
-                  ['wood', '🪵 Pillar', 'Vertical wooden pillar (0.75 × 2.0)'],
+                  ['wood', '🏛️ Pillar', 'Vertical wooden pillar (0.75 × 2.0)'],
                   ['plank', '🪵 Plank', 'Horizontal wooden lintel beam (3.0 × 0.48)'],
                   ['stone', '🧱 Stone', 'Heavy masonry block (1.8 × 0.9)'],
                   ['tnt', '🧨 TNT', 'Explosive powder keg'],
@@ -1323,7 +1372,7 @@ export const App = () => {
                     engineRef.current?.setArchitectTool(t);
                   }}
                   title={tip}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-extrabold border cursor-pointer ${
+                  className={`px-2 py-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold border cursor-pointer ${
                     archTool === t
                       ? 'bg-[#fde68a] border-amber-700 text-[#2c1d12]'
                       : 'bg-white/10 border-white/15 text-[#fdf6e3] hover:bg-white/20'
@@ -1335,67 +1384,71 @@ export const App = () => {
               <button
                 onClick={() => engineRef.current?.undoArchitectBlock()}
                 disabled={archBlocks.length === 0}
-                className="px-2.5 py-1.5 rounded-xl text-xs font-bold border bg-white/10 text-white border-white/15 hover:bg-white/20 disabled:opacity-35 cursor-pointer"
+                className="px-2 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold border bg-white/10 text-white border-white/15 hover:bg-white/20 disabled:opacity-35 cursor-pointer"
                 title="Undo last block"
               >
                 ↩ Undo
               </button>
               <button
                 onClick={() => loadArchitectPreset('spire')}
-                className="px-2.5 py-1.5 rounded-xl text-xs font-bold border bg-amber-500/20 text-[#fde68a] border-amber-400/40 hover:bg-amber-500/30 cursor-pointer"
+                className="px-2 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold border bg-amber-500/20 text-[#fde68a] border-amber-400/40 hover:bg-amber-500/30 cursor-pointer"
                 title="Load explosive TNT Spire starter"
               >
-                ⚡ TNT Spire
+                ⚡ Spire
               </button>
               <button
                 onClick={() => loadArchitectPreset('clear')}
-                className="px-2 py-1.5 rounded-xl text-xs font-bold border bg-white/10 text-rose-200 border-white/15 hover:bg-rose-950/60 cursor-pointer"
+                className="px-2 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold border bg-white/10 text-rose-200 border-white/15 hover:bg-rose-950/60 cursor-pointer"
                 title="Clear all blocks"
               >
                 Clear
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                value={archName}
-                onChange={(e) => setArchName(e.target.value)}
-                maxLength={32}
-                placeholder="Castle Name"
-                className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-black/30 border border-[#d4a853]/50 text-white w-28 sm:w-32 focus:outline-none"
-              />
-              <select
-                value={archTheme}
-                onChange={(e) => {
-                  const th = e.target.value as SkyThemeId;
-                  setArchTheme(th);
-                  engineRef.current?.applyTheme(th);
-                }}
-                className="px-2 py-1.5 rounded-xl text-xs font-bold bg-[#1d120a] border border-[#d4a853]/50 text-[#fde68a]"
-              >
-                {Object.values(SKY_THEMES).map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                onClick={toggleArchitectTest}
-                className="px-3 py-1.5 rounded-xl text-xs font-black bg-emerald-400 hover:bg-emerald-300 text-slate-950 cursor-pointer"
-              >
-                🎯 Test &amp; Verify
-              </button>
-              <button
-                disabled={!archProofShots || publishing}
-                onClick={handlePublishCastle}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-black ${
-                  archProofShots && !publishing
-                    ? 'bg-gradient-to-b from-[#fde68a] to-[#d99b26] text-[#2c1d12] cursor-pointer'
-                    : 'bg-white/10 text-white/35 cursor-not-allowed'
-                }`}
-              >
-                {publishing ? 'Publishing...' : 'Publish →'}
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <input
+                  value={archName}
+                  onChange={(e) => setArchName(e.target.value)}
+                  maxLength={32}
+                  placeholder="Castle Name"
+                  className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-black/30 border border-[#d4a853]/50 text-white w-28 sm:w-36 focus:outline-none"
+                />
+                <select
+                  value={archTheme}
+                  onChange={(e) => {
+                    const th = e.target.value as SkyThemeId;
+                    setArchTheme(th);
+                    engineRef.current?.applyTheme(th);
+                  }}
+                  className="px-2 py-1.5 rounded-xl text-xs font-bold bg-[#1d120a] border border-[#d4a853]/50 text-[#fde68a]"
+                >
+                  {Object.values(SKY_THEMES).map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={toggleArchitectTest}
+                  className="px-3 py-1.5 rounded-xl text-xs font-black bg-emerald-400 hover:bg-emerald-300 text-slate-950 cursor-pointer"
+                >
+                  🎯 Test &amp; Verify
+                </button>
+                <button
+                  disabled={!archProofShots || publishing}
+                  onClick={handlePublishCastle}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-black ${
+                    archProofShots && !publishing
+                      ? 'bg-gradient-to-b from-[#fde68a] to-[#d99b26] text-[#2c1d12] cursor-pointer'
+                      : 'bg-white/10 text-white/35 cursor-not-allowed'
+                  }`}
+                >
+                  {publishing ? 'Publishing...' : 'Publish →'}
+                </button>
+              </div>
             </div>
           </div>
         </div>

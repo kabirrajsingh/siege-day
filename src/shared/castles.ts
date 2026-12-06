@@ -153,6 +153,16 @@ export function formatDisplayDate(dateStr: string): string {
   return `${month} ${day}, ${year}`;
 }
 
+export function formatShortDate(dateStr: string): string {
+  const parts = dateStr.split('-');
+  if (parts.length !== 3) return dateStr;
+  const monthIdx = Number(parts[1]) - 1;
+  const day = Number(parts[2]);
+  const month = SHORT_MONTHS[monthIdx];
+  if (!month || Number.isNaN(day)) return dateStr;
+  return `${month} ${day}`;
+}
+
 export function getTimeUntilNextUTC(): string {
   const now = new Date();
   const nextMidnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
@@ -266,7 +276,7 @@ const ARCHETYPES: {
   difficulty: 'Easy' | 'Medium' | 'Tricky';
   parShots: number;
   loadout: AmmoKind[];
-  build: (rand: () => number) => { blocks: CastleBlockDef[]; hintShot: ShotRecord };
+  build: (rand: () => number) => { blocks: CastleBlockDef[]; hintShots: ShotRecord[] };
 }[] = [
   {
     name: 'Twin Watchtowers',
@@ -303,7 +313,16 @@ const ARCHETYPES: {
 
       return {
         blocks: b.build(),
-        hintShot: { ammo: 'bomb', yaw: Math.atan2(shiftX, 16), pitch: 0.42, power: 0.7 },
+        hintShots: [
+          {
+            ammo: 'cluster',
+            yaw: Math.atan2(shiftX, 16),
+            pitch: 0.26,
+            power: 0.66,
+            splitAtSec: 0.24,
+          },
+          { ammo: 'bomb', yaw: Math.atan2(shiftX, 16), pitch: 0.34, power: 0.62 },
+        ],
       };
     },
   },
@@ -342,7 +361,7 @@ const ARCHETYPES: {
 
       return {
         blocks: b.build(),
-        hintShot: { ammo: 'boulder', yaw: Math.atan2(shiftX, 15.8), pitch: 0.38, power: 0.68 },
+        hintShots: [{ ammo: 'bomb', yaw: Math.atan2(shiftX, 15.8), pitch: 0.36, power: 0.62 }],
       };
     },
   },
@@ -376,7 +395,16 @@ const ARCHETYPES: {
 
       return {
         blocks: b.build(),
-        hintShot: { ammo: 'boulder', yaw: Math.atan2(shiftX, 13.5), pitch: 0.36, power: 0.62 },
+        hintShots: [
+          { ammo: 'bomb', yaw: Math.atan2(shiftX, 15.2), pitch: 0.35, power: 0.62 },
+          {
+            ammo: 'cluster',
+            yaw: Math.atan2(shiftX, 15.5),
+            pitch: 0.28,
+            power: 0.62,
+            splitAtSec: 0.28,
+          },
+        ],
       };
     },
   },
@@ -413,13 +441,16 @@ const ARCHETYPES: {
 
       return {
         blocks: b.build(),
-        hintShot: {
-          ammo: 'cluster',
-          yaw: Math.atan2(shiftX, 16),
-          pitch: 0.56,
-          power: 0.74,
-          splitAtSec: 0.75,
-        },
+        hintShots: [
+          {
+            ammo: 'cluster',
+            yaw: Math.atan2(shiftX, 16),
+            pitch: 0.3,
+            power: 0.64,
+            splitAtSec: 0.28,
+          },
+          { ammo: 'bomb', yaw: Math.atan2(shiftX, 16), pitch: 0.38, power: 0.64 },
+        ],
       };
     },
   },
@@ -453,7 +484,10 @@ const ARCHETYPES: {
 
       return {
         blocks: b.build(),
-        hintShot: { ammo: 'bomb', yaw: Math.atan2(shiftX, 17.5), pitch: 0.45, power: 0.78 },
+        hintShots: [
+          { ammo: 'bomb', yaw: Math.atan2(shiftX, 17.5), pitch: 0.36, power: 0.68 },
+          { ammo: 'boulder', yaw: Math.atan2(shiftX - 2.6, 16.5), pitch: 0.32, power: 0.66 },
+        ],
       };
     },
   },
@@ -484,16 +518,17 @@ export function getDailySiege(dateStr: string): DailySiegeDef {
     parShots: arch.parShots,
   };
 
+  const parCount = built.hintShots.length;
   const seededReplays: SiegeReplay[] = [
     {
       id: `seed-${dateStr}-1`,
       username: 'u/TrebuchetBot',
-      shots: [built.hintShot],
+      shots: built.hintShots,
       crownsClaimed: crownCount,
       crownsTotal: crownCount,
-      shotsUsed: 1,
-      destructionPct: 84,
-      score: computeSiegeScore(crownCount, crownCount, 1, 3, 84, [built.hintShot]),
+      shotsUsed: parCount,
+      destructionPct: 86,
+      score: computeSiegeScore(crownCount, crownCount, parCount, 3, 86, built.hintShots),
       isSeeded: true,
     },
   ];

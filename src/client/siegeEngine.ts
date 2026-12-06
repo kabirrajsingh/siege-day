@@ -32,7 +32,7 @@ export type EngineCallbacks = {
     destructionPct: number;
   }) => void;
   onArchitectPlace?: (blocks: CastleBlockDef[]) => void;
-  onAimTarget?: (target: BlockMaterial | 'ground' | null) => void;
+  onAimTarget?: (target: BlockMaterial | 'ground' | 'water' | null) => void;
   onEventPopup?: (label: string, color: 'gold' | 'red' | 'blue') => void;
 };
 
@@ -103,7 +103,7 @@ export class SiegeEngine {
   private armWhipAnim = 0;
 
   // Aiming & Arc preview
-  private currentAim: ShotRecord = { ammo: 'boulder', yaw: 0.22, pitch: 0.49, power: 0.62 };
+  private currentAim: ShotRecord = { ammo: 'boulder', yaw: 0.25, pitch: 0.23, power: 0.4 };
   private arcDots: THREE.Mesh[] = [];
   private reticleGroup: THREE.Group;
   private reticleRingMat: THREE.MeshBasicMaterial;
@@ -111,7 +111,7 @@ export class SiegeEngine {
   private reticleHaloMat: THREE.MeshBasicMaterial;
   private reticleDotMat: THREE.MeshBasicMaterial;
   private showAimGuide = true;
-  private lastAimTarget: BlockMaterial | 'ground' | null = null;
+  private lastAimTarget: BlockMaterial | 'ground' | 'water' | null = null;
   private lastSplinterMs = 0;
 
   // Camera state
@@ -946,12 +946,12 @@ export class SiegeEngine {
 
     const mass =
       def.material === 'stone'
-        ? 4.2
+        ? 4.8
         : def.material === 'wood'
-          ? 1.8
+          ? 1.9
           : def.material === 'tnt'
-            ? 1.5
-            : 0.9;
+            ? 1.6
+            : 0.95;
 
     const body = new CANNON.Body({
       mass,
@@ -995,11 +995,11 @@ export class SiegeEngine {
           );
         }
       }
-      if (def.material === 'tnt' && !entity.detonated && relVel > 3.0) {
-        this.detonateAt(new THREE.Vector3(body.position.x, body.position.y, body.position.z), 5.4, 44);
+      if (def.material === 'tnt' && !entity.detonated && relVel > 3.7) {
+        this.detonateAt(new THREE.Vector3(body.position.x, body.position.y, body.position.z), 3.6, 24);
         entity.detonated = true;
       }
-      if (def.material === 'crown' && !entity.claimed && relVel > 4.2) {
+      if (def.material === 'crown' && !entity.claimed && relVel > 4.7) {
         this.claimCrown(entity);
       }
     });
@@ -1074,7 +1074,7 @@ export class SiegeEngine {
 
     const v0 = launchVelocityFromShot(this.currentAim);
     let reticlePos: THREE.Vector3 | null = null;
-    let hitTarget: BlockMaterial | 'ground' | null = null;
+    let hitTarget: BlockMaterial | 'ground' | 'water' | null = null;
     let hitFound = false;
 
     for (let i = 0; i < this.arcDots.length; i++) {
@@ -1091,6 +1091,7 @@ export class SiegeEngine {
 
       if (y < -0.5) {
         dot.visible = false;
+        hitTarget = 'water';
         hitFound = true;
         continue;
       }
@@ -1123,6 +1124,10 @@ export class SiegeEngine {
       if (dot.visible) {
         dot.position.set(x, y, z);
       }
+    }
+
+    if (!hitFound) {
+      hitTarget = 'water';
     }
 
     if (reticlePos) {
@@ -1188,7 +1193,7 @@ export class SiegeEngine {
 
       if (proj.kind === 'bomb' && !proj.detonated) {
         proj.detonated = true;
-        this.detonateAt(new THREE.Vector3(body.position.x, body.position.y, body.position.z), 5.6, 42);
+        this.detonateAt(new THREE.Vector3(body.position.x, body.position.y, body.position.z), 3.6, 22);
         this.cameraShake = 0.65;
         this.slowMoTimer = 0.35;
       } else {
@@ -1222,9 +1227,9 @@ export class SiegeEngine {
     this.callbacks.onEventPopup?.('⚡ SPLIT ×3!', 'blue');
 
     // Spawn 2 additional flanking iron balls fanning out horizontally
-    for (const spreadX of [-4.2, 4.2]) {
+    for (const spreadX of [-6.2, 6.2]) {
       const subBody = new CANNON.Body({
-        mass: 2.6,
+        mass: 2.8,
         material: this.defaultMat,
         shape: new CANNON.Sphere(0.32),
         position: new CANNON.Vec3(pos.x + (spreadX > 0 ? 0.45 : -0.45), pos.y, pos.z),
@@ -1314,24 +1319,25 @@ export class SiegeEngine {
         b.body.wakeUp();
         const falloff = 1 - dist / radius;
         const dir = dist > 0.05 ? diff.normalize() : new THREE.Vector3(0, 1, 0);
-        dir.y = Math.max(0.35, dir.y + 0.45);
+        dir.y = Math.max(0.32, dir.y + 0.38);
         dir.normalize();
-        const impulse = dir.multiplyScalar(force * falloff);
+        const massScale = Math.min(1.0, (b.body.mass + 1.2) / 3.5);
+        const impulse = dir.multiplyScalar(force * falloff * massScale);
         b.body.applyImpulse(new CANNON.Vec3(impulse.x, impulse.y, impulse.z));
 
-        if (b.def.material === 'tnt' && !b.detonated) {
+        if (b.def.material === 'tnt' && !b.detonated && dist <= radius * 0.85) {
           b.detonated = true;
           setTimeout(() => {
             if (!this.disposed) {
               this.detonateAt(
                 new THREE.Vector3(b.body.position.x, b.body.position.y, b.body.position.z),
-                5.4,
-                44
+                3.6,
+                24
               );
             }
           }, 90);
         }
-        if (b.def.material === 'crown' && !b.claimed && falloff > 0.25) {
+        if (b.def.material === 'crown' && !b.claimed && falloff > 0.62) {
           this.claimCrown(b);
         }
       }

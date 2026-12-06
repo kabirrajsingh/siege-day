@@ -4,7 +4,7 @@ import { getShareData, requestExpandedMode } from '@devvit/web/client';
 import { telemetry } from '@devvit/analytics/client/reddit';
 import { StrictMode, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { formatDisplayDate, getDailySiege, getTodayUTC, SKY_THEMES } from '../shared/castles';
+import { formatDisplayDate, getDailySiege, getTodayUTC } from '../shared/castles';
 import { parseChallengeData } from '../shared/shareChallenge';
 import type { InitSiegePayload } from '../shared/types';
 import { SiegeEngine } from './siegeEngine';
@@ -94,7 +94,6 @@ export const Splash = () => {
   const isCustom = init?.mode === 'custom' && Boolean(init.customCastle);
   const daily = init?.daily ?? getDailySiege(getTodayUTC());
   const castle = isCustom && init?.customCastle ? init.customCastle : daily.castle;
-  const theme = SKY_THEMES[castle.theme];
 
   return (
     <div className="relative w-full h-full min-h-[360px] overflow-hidden select-none">
@@ -149,12 +148,9 @@ export const Splash = () => {
             SIEGE DAY
           </h1>
           <p className="text-xs sm:text-sm font-semibold text-[#fdf6e3] drop-shadow mt-0.5">
-            {castle.name} — {castle.crownCount} 👑 Crowns • {castle.subtitle}
-          </p>
-          <p className="text-[11px] font-semibold text-[#fde68a]/90 drop-shadow mt-0.5">
             {isCustom && init?.customCastle
-              ? `Built by u/${init.customCastle.creator} • Verified in ${init.customCastle.proofShots.length} shot${init.customCastle.proofShots.length === 1 ? '' : 's'}`
-              : `Daily 3D Catapult Puzzle • ${theme.name}${init?.subredditName ? ` • r/${init.subredditName}` : ''}`}
+              ? `${castle.name} • Built by u/${init.customCastle.creator} (${init.customCastle.proofShots.length}-shot proof)`
+              : `${castle.name} • ${castle.crownCount} 👑 Crowns • ${castle.subtitle}`}
           </p>
         </div>
 

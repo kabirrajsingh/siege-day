@@ -1470,10 +1470,51 @@ export class SiegeEngine {
     return { sx: 0.85, sy: 0.85, sz: 0.85 };
   }
 
+  private findPlankBridgeSnap(
+    refX: number,
+    refZ: number,
+    refTopY?: number
+  ): { x: number; y: number; z: number } | null {
+    const supports = this.architectBlocks.filter(
+      (b) => (b.material === 'wood' || b.material === 'stone') && Math.abs(b.z - refZ) < 0.85
+    );
+    let best: { x: number; y: number; z: number; dist: number } | null = null;
+    for (let i = 0; i < supports.length; i++) {
+      const a = supports[i]!;
+      const aTop = a.y + a.sy / 2;
+      if (refTopY !== undefined && Math.abs(aTop - refTopY) > 0.18) continue;
+      for (let j = i + 1; j < supports.length; j++) {
+        const b = supports[j]!;
+        if (Math.abs(a.z - b.z) > 0.45) continue;
+        const span = Math.abs(a.x - b.x);
+        if (span < 1.1 || span > 3.6) continue;
+        const bTop = b.y + b.sy / 2;
+        if (Math.abs(aTop - bTop) > 0.18) continue;
+
+        const midX = Math.round(((a.x + b.x) / 2) * 100) / 100;
+        const midZ = Math.round(((a.z + b.z) / 2) * 100) / 100;
+        const bridgeY = Math.round(Math.max(aTop, bTop) * 100) / 100;
+        const alreadyBridged = this.architectBlocks.some(
+          (blk) =>
+            Math.abs(blk.x - midX) < 0.35 &&
+            Math.abs(blk.z - midZ) < 0.35 &&
+            Math.abs(blk.y - blk.sy / 2 - bridgeY) < 0.15
+        );
+        if (alreadyBridged) continue;
+
+        const dist = Math.hypot(midX - refX, midZ - refZ);
+        if (dist <= 2.2 && (!best || dist < best.dist)) {
+          best = { x: midX, y: bridgeY, z: midZ, dist };
+        }
+      }
+    }
+    return best ? { x: best.x, y: best.y, z: best.z } : null;
+  }
+
   private getSnapPlacement(ndcX: number, ndcY: number): { x: number; y: number; z: number } | null {
     this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
 
-    // 1. Raycast existing placed blocks first — snap cleanly onto exact block top-face center!
+    // 1. Raycast existing placed blocks first — snap cleanly onto block top-face center (or bridge 2 pillars for Plank!)
     const blockHits = this.raycaster.intersectObjects(this.castleGroup.children, true);
     if (blockHits.length > 0) {
       let obj: THREE.Object3D | null = blockHits[0]!.object;
@@ -1492,6 +1533,10 @@ export class SiegeEngine {
             topY = Math.max(topY, b.y + b.sy / 2);
           }
         }
+        if (this.architectTool === 'plank') {
+          const bridge = this.findPlankBridgeSnap(bx, bz, topY);
+          if (bridge) return bridge;
+        }
         return {
           x: Math.round(bx * 100) / 100,
           y: Math.round(topY * 100) / 100,
@@ -1500,36 +1545,27 @@ export class SiegeEngine {
       }
     }
 
-    // 2. Empty island ground — snap cleanly to 1.0-unit grid with exact matching footprint check
+    // 2. Empty island ground — check bridge midpoint first for Plank, otherwise snap to 1.0-unit ground grid
     const hit = new THREE.Vector3();
     if (!this.raycaster.ray.intersectPlane(this.plateauPlane, hit)) return null;
+    if (Math.abs(hit.x) > 6.4 || Math.abs(hit.z) > 5.4) return null;
+
+    if (this.architectTool === 'plank') {
+      const bridge = this.findPlankBridgeSnap(hit.x, hit.z);
+      if (bridge) return bridge;
+    }
+
     const gx = Math.round(hit.x);
     const gz = Math.round(hit.z);
     if (Math.abs(gx) > 6 || Math.abs(gz) > 5) return null;
 
     let topY = 0;
     for (const b of this.architectBlocks) {
-      if (Math.abs(b.x - gx) < 0.45 && Math.abs(b.z - gz) < 0.45) {
+      if (
+        Math.abs(b.x - gx) < Math.max(0.55, b.sx / 2 + 0.05) &&
+        Math.abs(b.z - gz) < Math.max(0.55, b.sz / 2 + 0.05)
+      ) {
         topY = Math.max(topY, b.y + b.sy / 2);
-      }
-    }
-
-    // Allow horizontal planks to cleanly bridge two level flanking pillars at (gx, gz)
-    if (topY === 0 && this.architectTool === 'plank') {
-      let leftTop = 0;
-      let rightTop = 0;
-      for (const b of this.architectBlocks) {
-        if (Math.abs(b.z - gz) < 0.45) {
-          const dx = b.x - gx;
-          if (dx < -0.25 && dx >= -1.65) {
-            leftTop = Math.max(leftTop, b.y + b.sy / 2);
-          } else if (dx > 0.25 && dx <= 1.65) {
-            rightTop = Math.max(rightTop, b.y + b.sy / 2);
-          }
-        }
-      }
-      if (leftTop > 0 && rightTop > 0 && Math.abs(leftTop - rightTop) < 0.15) {
-        topY = Math.max(leftTop, rightTop);
       }
     }
 
